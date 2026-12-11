@@ -1,0 +1,11 @@
+# Repository instructions for coding agents
+
+Read `docs/PROJECT_STATE.md`, `docs/DESIGN.md`, `docs/ROADMAP.md` and the assigned task before editing. `docs/RULES_COVERAGE.md` tracks verification and implementation; never treat reference availability as implemented behavior.
+
+- Implement only the assigned bounded task. Inspect existing files first; preserve existing user work. Do not silently change approved decisions. Flag conflicts, propose alternatives and await design approval before changing gameplay or architectural commitments. F2 provisional details may be proposed, not asserted as approved.
+- Starforged is fiction-first. Use the supplied official rules and pinned Datasworn; reconcile discrepancies explicitly. No custom game mechanics, invented bonuses, or silent approximations. If a source is inaccessible, report it and leave affected rule behavior unimplemented.
+- Player owns character intent and voluntary decisions. AI proposes contextual judgments, never rolls, directly writes the database, changes mechanical outcomes or chooses for the player. Engine is authoritative. Persist consequential changes before narration; preserve exact committed rolls and choices on retry. Maintain separate canonical/known facts and spoiler-safe player views.
+- Maintain modular boundaries: rules independent of live AI/web/DB where feasible; controller orchestrates; storage owns atomic commits; AI adapter uses validated proposals; UI displays authoritative results. Use deterministic dice and mock AI in tests.
+- Local-first; loopback by default. No credentials, personal campaigns, private logs, copyrighted rulebook PDFs or unnecessary assets in Git. Never request real API keys in tests or logs. Respect reference data licensing and attribution.
+- Keep changes minimal; avoid speculative abstractions, new subsystems and dependency additions without justification. Add tests for implemented behavior and run the relevant suite. Report actual results, failures, commands, limitations and unresolved decisions. Do not claim unrun tests passed.
+- Update project state/coverage only to reflect work actually completed, distinguish implementation from review/acceptance, and identify the next task. Use a branch/PR for review; do not merge or deploy without authorization.
