@@ -60,3 +60,16 @@ row = reference.oracle_row("starforged/oracles/core/action", 1)
 ```
 
 The interface returns immutable reference records. Explicit roll lookup supports only Action, Theme, Descriptor and Focus. The HTTP skeleton serves the same routes independently of reference lookup.
+
+## Basic action-roll API
+
+```python
+from starforged.rules.action_roll import resolve_action_roll, roll_action
+
+result = resolve_action_roll(
+    action_die=4, challenge_die_1=3, challenge_die_2=6, base_value=2
+)
+fresh_roll = roll_action(base_value=2)
+```
+
+Both functions return an immutable result with the dice, base value, adds, uncapped total, capped score, ordered challenge comparisons, outcome and match flag. Callers supply an already-authorized base value and adds. `roll_action` draws one d6 and two d10s. Engine tests can pass a deterministic `dice_source(sides)`. The API covers ordinary calculation only. Momentum, asset effects, rerolls and move consequences are outside SF-003.

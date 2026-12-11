@@ -1,8 +1,8 @@
 # Starforged rules coverage
 
-**Imported** means the exact Datasworn record is available through the read-only index. **Reference-verified** requires comparison with the applicable official edition. **Implemented** requires executable mechanics and tests for the supported branches and their dependencies. SF-002 imports reference data and supports deterministic row lookup for four tables. All mechanical execution remains unimplemented.
+**Imported** means the exact Datasworn record is available through the read-only index. **Reference-verified** requires comparison with the applicable official edition. **Implemented** requires executable mechanics and tests for the supported branches and their dependencies. SF-002 imports reference data and supports deterministic row lookup for four tables. SF-003 adds the ordinary action-roll calculation and match detection. The full action-roll pipeline remains pending.
 
-Page numbers below are printed references from the snapshot metadata and existing coverage register. Verification against the December 2025 rulebook and January 2023 asset cards is pending in the central design chat. Those official files were unavailable in this workspace.
+Page numbers below refer to printed pages. The central design chat verified ordinary action-roll calculation and matches against pp. 32–34 of the December 2025 official rulebook (PDF spreads 18–19, one-based), as recorded in [SF-003](tasks/SF-003.md). The official PDFs were unavailable in this workspace. Verification for other entries remains pending.
 
 | Rule or reference | Exact Datasworn ID or source location | Printed reference | Data | Official verification | Mechanics and dependencies to review |
 |---|---|---|---|---|---|
@@ -13,7 +13,8 @@ Page numbers below are printed references from the snapshot metadata and existin
 | Pay the Price | `starforged/moves/fate/pay_the_price`, table `starforged/oracles/moves/pay_the_price` | 232 | Imported | Pending | Not implemented. Check consequence choices, table effects and follow-ups. |
 | Tech ability 1 | `starforged/assets/path/tech/abilities/0` | Tech asset card (unpaginated), rulebook 54–59 for asset rules | Imported | Pending | Not implemented. Check applicability, weak-hit option and reroll timing. |
 | Core Action, Theme, Descriptor, Focus | `starforged/oracles/core/action`, `starforged/oracles/core/theme`, `starforged/oracles/core/descriptor`, `starforged/oracles/core/focus` | 296–299 per the snapshot | Imported | Pending | Not implemented. Explicit roll values can be looked up without rolling or interpreting. |
-| Action rolls and matches | No standalone roll procedure ID in the snapshot. Stats are under `rules.stats`. | 32–34 | Stats imported | Pending | Not implemented. Check action score, ties and matching challenge dice. |
+| Ordinary action roll and matches | No standalone roll procedure ID in the snapshot. Stats are under `rules.stats`. | 32–34 | Stats imported | Verified by central design chat for basic calculation | Implemented in `starforged.rules.action_roll`. Tests cover the cap, ties, challenge comparisons, outcomes and match detection. |
+| Full action-roll pipeline | Move and asset records vary. | 32–38 and applicable move or asset references | Reference records imported | Ordinary calculation verified. Exceptions pending. | Not implemented. Eligibility, authorization, momentum, rerolls, asset effects and consequences remain separate. |
 | Momentum | No standalone procedure ID in the snapshot. | 35–38 | Official text needed | Pending | Not implemented. Check reset, burning and negative momentum. |
 | Progress tracks and rolls | Legacy tracks are under `rules.special_tracks`. | 39–43, 44–46 | Tracks imported | Pending | Not implemented. Check progress scoring and available modifiers. |
 | Meters and impacts | `rules.condition_meters`, `rules.impacts` | 47–53 | Imported | Pending | Not implemented. Check meter limits and impact interactions. |
