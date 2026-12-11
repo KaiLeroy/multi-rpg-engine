@@ -6,18 +6,23 @@ from pydantic import TypeAdapter
 
 from .campaign_store import CampaignStore
 from .rules.action_roll import _roll_die, roll_action
-from .rules.conditions import Impact
+from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, draw_suffer_table
 from .rules.momentum import MomentumRoll, evaluate_momentum, finalize_momentum_roll
 from .turn import (
     FACE_DANGER,
+    HEAL,
+    HEARTEN,
+    RESUPPLY,
+    RECOVERY_ITEM,
     GATHER_INFORMATION,
     LOSE_MOMENTUM,
     SACRIFICE_RESOURCES,
     CampaignState,
     Character,
     ChooseBurn,
+    ChooseRecovery,
     ChooseSuffer,
     ContinueCost,
     CostOption,
@@ -26,6 +31,9 @@ from .turn import (
     Investigation,
     Observe,
     ResolveConsequence,
+    Recover,
+    Recovery,
+    RecoveryEffect,
     StartAction,
     SufferCost,
     SufferResolution,
@@ -36,6 +44,13 @@ from .turn import (
 )
 
 _OPERATION = TypeAdapter(TurnOperation)
+_RECOVERY_TARGETS = {HEAL: "aid_station", HEARTEN: "quiet_refuge", RESUPPLY: "supply_locker"}
+_RECOVERY_APPROACHES = {
+    HEAL: {"self_treat", "receive_treatment"},
+    HEARTEN: {"comfort"},
+    RESUPPLY: {"barter", "threaten", "steal", "scavenge"},
+}
+_RECOVERY_MISS_FACTS = {HEAL: "aid_setback", HEARTEN: "refuge_setback", RESUPPLY: "locker_setback"}
 
 
 class TurnRejected(ValueError):
@@ -73,6 +88,8 @@ class GameplayController:
             return _finalize(state, pending, burn_choice=operation.burn)
         if isinstance(operation, ContinueCost):
             return _continue_cost(state, pending, operation, self)
+        if isinstance(operation, ChooseRecovery):
+            return _choose_recovery(state, pending, operation, self)
         if isinstance(operation, ChooseSuffer):
             return _choose_suffer(state, pending, operation, self)
         return _resolve_consequence(state, pending, operation, self)
@@ -91,7 +108,29 @@ class GameplayController:
 
         if proposal.required_modifier is not None:
             raise TurnRejected("Unsupported applicable roll modification")
-        if isinstance(proposal, FaceDanger):
+        recovery = None
+        if isinstance(proposal, Recover):
+            site = state.recovery_site
+            if (site is None or proposal.target_fact_id != _RECOVERY_TARGETS[proposal.move_id]
+                or proposal.target_fact_id not in known):
+                raise TurnRejected("Recovery requires the known fixture opportunity")
+            if proposal.target_fact_id in site.spent_opportunities:
+                raise TurnRejected("This recovery opportunity has already resolved")
+            if proposal.approach not in _RECOVERY_APPROACHES[proposal.move_id]:
+                raise TurnRejected("Unsupported recovery approach for this move")
+            if proposal.needed_item_id is not None and (
+                proposal.move_id != RESUPPLY or proposal.needed_item_id != RECOVERY_ITEM
+                or not site.item_available or RECOVERY_ITEM in site.owned_items
+            ):
+                raise TurnRejected("The specific item is unavailable for this recovery")
+            if proposal.progress_track_id is not None and (
+                proposal.move_id != HEAL or state.active_track is None
+                or state.active_track.track_id != proposal.progress_track_id
+            ):
+                raise TurnRejected("Recovery cannot use the proposed progress track")
+            approach = None
+            recovery = Recovery(proposal=proposal)
+        elif isinstance(proposal, FaceDanger):
             if proposal.target_fact_id != "service_hatch" or not {
                 proposal.target_fact_id, proposal.risk_fact_id, *proposal.precaution_fact_ids,
             } <= known:
@@ -115,17 +154,20 @@ class GameplayController:
 
         character = state.character
         stat = approach.approach if approach else "wits"
+        base = recovery.proposal.stat_value(character) if recovery else getattr(character, stat)
         roll = evaluate_momentum(
-            roll_action(base_value=getattr(character, stat), adds=0, dice_source=self._dice_source),
+            roll_action(base_value=base, adds=0, dice_source=self._dice_source),
             character.momentum,
         )
-        move_id = FACE_DANGER if approach else GATHER_INFORMATION
+        move_id = recovery.proposal.move_id if recovery else FACE_DANGER if approach else GATHER_INFORMATION
         if roll.burn_preview is None:
-            investigation = _finalized_investigation(operation.action_id, roll, None, move_id, approach)
+            investigation = _finalized_investigation(operation.action_id, roll, None, move_id, approach, recovery)
+            if recovery:
+                return _advance_recovery(state, investigation)
         else:
             investigation = Investigation(
                 action_id=operation.action_id, stage="awaiting_burn", roll=roll,
-                move_id=move_id, approach=approach,
+                move_id=move_id, approach=approach, recovery=recovery,
             )
         return _pending_view(state, investigation)
 
@@ -148,6 +190,8 @@ def _view(
         supply=state.character.conditions.supply, active_track=state.active_track,
         health=state.character.conditions.health, spirit=state.character.conditions.spirit,
         impacts=tuple(sorted(mark.impact for mark in state.character.conditions.impacts)),
+        owned_items=state.recovery_site.owned_items if state.recovery_site else (),
+        service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
 
@@ -161,13 +205,13 @@ def _pending_view(
 
 def _finalized_investigation(
     action_id: str, roll: MomentumRoll, burn_choice: bool | None,
-    move_id: str, approach: FaceDanger | None,
+    move_id: str, approach: FaceDanger | None, recovery: Recovery | None = None,
 ) -> Investigation:
     final = finalize_momentum_roll(roll, burn=burn_choice is True)
     return Investigation(
         action_id=action_id, stage="awaiting_consequence", roll=roll,
         burn_choice=burn_choice, final=final, obligation=obligation_for(final, move_id),
-        move_id=move_id, approach=approach,
+        move_id=move_id, approach=approach, recovery=recovery,
     )
 
 
@@ -175,10 +219,13 @@ def _finalize(
     state: CampaignState, pending: Investigation, *, burn_choice: bool
 ) -> tuple[CampaignState, TurnView]:
     investigation = _finalized_investigation(
-        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach
+        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery
     )
     character = state.character.model_copy(update={"momentum": investigation.final.momentum})
-    return _pending_view(state.model_copy(update={"character": character}), investigation)
+    state = state.model_copy(update={"character": character})
+    if investigation.recovery:
+        return _advance_recovery(state, investigation)
+    return _pending_view(state, investigation)
 
 
 def _resolve_consequence(
@@ -200,6 +247,9 @@ def _resolve_consequence(
         "access": ({"access"}, {"none"}),
         "access_and_suffer": ({"access"}, {"suffer"}),
         "access_setback_and_price": ({"access_setback"}, {"narrative", "suffer"}),
+        "recovery_price": ({"recovery_miss"}, {"narrative", "suffer"}),
+        "hearten_recovery": ({"hearten_complication"}, {"suffer"}),
+        "resupply_recovery": ({"supply_obstacle"}, {"narrative", "suffer"}),
     }[pending.obligation]
     if len(ids) != len(required_roles) or {facts[fact_id].role for fact_id in ids} != required_roles:
         raise TurnRejected("Proposed facts do not satisfy the pending outcome")
@@ -209,7 +259,23 @@ def _resolve_consequence(
         raise TurnRejected("Proposed obligation does not match the stored outcome")
 
     cost = operation.cost
-    if pending.approach:
+    if pending.recovery:
+        proposal = pending.recovery.proposal
+        expected_fact = {
+            "recovery_price": _RECOVERY_MISS_FACTS[proposal.move_id],
+            "hearten_recovery": "refuge_alarm",
+            "resupply_recovery": "locker_interlock",
+        }[pending.obligation]
+        if (operation.obligation != pending.obligation or operation.target_fact_id != proposal.target_fact_id
+            or operation.effect is not None or ids != {expected_fact}):
+            raise TurnRejected("Proposed consequence must match the recovery opportunity and obligation")
+        if pending.obligation == "hearten_recovery" and (
+            cost is None or cost.move_id != LOSE_MOMENTUM or cost.amount != 1
+        ):
+            raise TurnRejected("Hearten requires its complication and Lose Momentum (1)")
+        if pending.obligation == "resupply_recovery" and pending.recovery.selected is None:
+            raise TurnRejected("Choose the intended resupply benefit first")
+    elif pending.approach:
         expected_effect = "obstruct_access" if pending.required_fate_move else "open_access"
         if (operation.obligation != pending.obligation
             or operation.target_fact_id != pending.approach.target_fact_id
@@ -243,6 +309,10 @@ def _resolve_consequence(
             operation.effect, state.hatch_access
         ),
     })
+    if pending.obligation == "resupply_recovery" and operation.price == "narrative":
+        state = state.model_copy(update={"recovery_site": state.recovery_site.model_copy(
+            update={"service_lights": False}
+        )})
     if cost is None:
         return _complete(state, pending, operation.fact_ids)
     source = pending.required_fate_move or pending.move_id
@@ -257,9 +327,14 @@ def _resolve_consequence(
 def _complete(
     state: CampaignState, pending: Investigation, fact_ids: tuple[str, ...] = ()
 ) -> tuple[CampaignState, TurnView]:
+    recovery = pending.recovery
+    if (recovery and pending.move_id == RESUPPLY and pending.final.outcome != "miss"
+        and recovery.benefit is None):
+        state, pending = _award_recovery(state, pending)
     reward = {
         "clue": 2, "clue_and_complication": 1, "access": 1,
         "access_and_suffer": 0, "threat_and_price": 0, "access_setback_and_price": 0,
+        "heal_recovery": 0, "hearten_recovery": 0, "resupply_recovery": 0, "recovery_price": 0,
     }[pending.obligation]
     character = state.character.model_copy(update={
         "momentum": state.character.momentum.gain(reward).momentum,
@@ -620,3 +695,101 @@ def _choose_suffer(
         case "roll_table":
             return _suffer_table(state, pending, engine)
     raise TurnRejected("Unsupported Endure choice")
+
+
+def _advance_recovery(
+    state: CampaignState, pending: Investigation,
+) -> tuple[CampaignState, TurnView]:
+    recovery = pending.recovery
+    site = state.recovery_site
+    target = recovery.proposal.target_fact_id
+    state = state.model_copy(update={"recovery_site": site.model_copy(update={
+        "spent_opportunities": (*site.spent_opportunities, target),
+    })})
+    outcome = pending.final.outcome
+    if outcome == "miss":
+        return _pending_view(state, pending)
+
+    if pending.move_id == RESUPPLY:
+        choices = ("readiness", "item") if recovery.proposal.needed_item_id else ("readiness",)
+        return _offer_recovery(state, pending, choices)
+
+    state, pending = _award_recovery(state, pending)
+    if outcome == "strong_hit":
+        return _complete(state, pending)
+    if pending.move_id == HEAL:
+        return _offer_recovery(state, pending, ("lose_momentum", "sacrifice_resources"))
+    return _pending_view(state, pending)
+
+
+def _offer_recovery(
+    state: CampaignState, pending: Investigation, choices: tuple[str, ...],
+) -> tuple[CampaignState, TurnView]:
+    return _pending_view(state, pending.model_copy(update={
+        "stage": "awaiting_recovery",
+        "recovery": pending.recovery.model_copy(update={"legal_choices": choices}),
+    }))
+
+
+def _choose_recovery(
+    state: CampaignState, pending: Investigation, operation: ChooseRecovery, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    recovery = pending.recovery
+    if (pending.stage != "awaiting_recovery" or recovery is None
+        or operation.choice not in recovery.legal_choices):
+        raise TurnRejected("Choose a recorded recovery option")
+    recovery = recovery.model_copy(update={"selected": operation.choice, "legal_choices": ()})
+    pending = pending.model_copy(update={"recovery": recovery, "stage": "awaiting_consequence"})
+    if pending.move_id == RESUPPLY:
+        if pending.final.outcome == "weak_hit":
+            return _pending_view(state, pending)
+        return _complete(state, pending)
+
+    move = LOSE_MOMENTUM if operation.choice == "lose_momentum" else SACRIFICE_RESOURCES
+    cost = SufferCost(
+        move_id=move, amount=2,
+        progress_track_id=recovery.proposal.progress_track_id if move == LOSE_MOMENTUM else None,
+    )
+    return _start_cost(
+        state, pending, cost, (), engine, step_id=f"{pending.action_id}/cost", source_id=HEAL,
+    )
+
+
+def _award_recovery(
+    state: CampaignState, pending: Investigation,
+) -> tuple[CampaignState, Investigation]:
+    recovery = pending.recovery
+    if recovery.benefit is not None:
+        raise TurnRejected("Recovery benefit is already committed")
+    character = state.character
+    conditions, momentum = character.conditions, character.momentum
+    if recovery.selected == "item":
+        site = state.recovery_site
+        if not site.item_available or recovery.proposal.needed_item_id != RECOVERY_ITEM or RECOVERY_ITEM in site.owned_items:
+            raise TurnRejected("The specific item is unavailable")
+        state = state.model_copy(update={"recovery_site": site.model_copy(update={
+            "item_available": False, "owned_items": (*site.owned_items, RECOVERY_ITEM),
+        })})
+        updated = momentum.gain(1)
+        momentum = updated.momentum
+        effect = RecoveryEffect(item_id=RECOVERY_ITEM, momentum_gained=updated.actual_change)
+    else:
+        if pending.move_id == RESUPPLY and recovery.selected != "readiness":
+            raise TurnRejected("Resupply benefit requires the player's recorded choice")
+        meter, impact, full = {
+            HEAL: (Meter.HEALTH, Impact.WOUNDED, 3),
+            HEARTEN: (Meter.SPIRIT, Impact.SHAKEN, 2),
+            RESUPPLY: (Meter.SUPPLY, Impact.UNPREPARED, 2),
+        }[pending.move_id]
+        cleared = impact if conditions.has_impact(impact) else None
+        if cleared:
+            conditions = conditions.clear(cleared, authorized=True)
+            momentum = momentum.with_applicable_impacts(len(conditions.impacts))
+        gain = conditions.gain(meter, full - int(cleared is not None))
+        conditions = gain.state
+        effect = RecoveryEffect(meter=meter, gained=gain.actual_change, cleared=cleared)
+
+    character = character.model_copy(update={"conditions": conditions, "momentum": momentum})
+    return state.model_copy(update={"character": character}), pending.model_copy(update={
+        "recovery": recovery.model_copy(update={"benefit": effect, "momentum": momentum}),
+    })

@@ -187,7 +187,7 @@ with TemporaryDirectory() as folder:
     ))
 ```
 
-Schema v3 stores the current typed snapshot and a journal entry per accepted operation in one transaction. Use stable action and operation IDs and the current revision for new work. Replaying the same request returns its original committed view, even after later checkpoints. Conflicting IDs and stale revisions are rejected. `view()` reads the latest committed player view. `CampaignStore.load()` and `history()` are internal inspection tools and may contain hidden facts or technical proposals.
+Schema v4 stores the current typed snapshot and a journal entry per accepted operation in one transaction. Use stable action and operation IDs and the current revision for new work. Replaying the same request returns its original committed view, even after later checkpoints. Conflicting IDs and stale revisions are rejected. `view()` reads the latest committed player view. `CampaignStore.load()` and `history()` are internal inspection tools and may contain hidden facts or technical proposals.
 
 The fixture supports one investigation of this terminal and subsequent observations of known facts. Contextual eligibility and narrative fit belong to adjudication. The engine validates IDs, stage and supported obligations, owns dice and mechanical effects, and returns facts for narration only after commit. Full Gather Information and Pay the Price coverage, oracle inspiration in this handler, arbitrary consequence routing, scenario canon, browser play, and general campaign persistence are outside this slice.
 
@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-010 uses SQLite schema v3. Existing SF-008 and SF-009 test files are preserved. Resume them with their original checkout, or create an SF-010 fixture at a new path. Campaign migration remains future work.
+SF-011 uses SQLite schema v4. Valid SF-010 v3 fixtures open directly and upgrade on the first accepted write. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -210,3 +210,13 @@ An authorized `SufferCost(move_id=ENDURE_HARM, amount=1)` or `ENDURE_STRESS` sta
 Submit `ChooseSuffer(operation_id=..., expected_revision=view.revision, action_id=view.action_id, child_id=view.investigation.suffer.child_id, choice=...)` with one of the committed `legal_choices`. Child dice and burn decisions are separate from the parent's. Weak-hit recovery occurs after its Lose Momentum cost is settled. At zero after a miss cost, choose an available impact or the move's own table. Both impacts already marked force that table. An extra miss meter loss chosen while already at zero remains outstanding.
 
 To execute an authorized Endure table, construct `GameplayController(store, reference=ReferenceRepository(Path("data/datasworn")))` with the validated pinned data. The table draw retains both percentile digits, its canonical ID, row range, raw text and typed current-book follow-up. Only Still Standing or Persevere finishes this path immediately. Other rows remain pending with their recorded instructions. Dedicated Pay the Price table execution stays excluded.
+
+## Durable Heal, Hearten and Resupply
+
+Use `research_fixture(..., with_recovery=True)` to enable the aid station, quiet refuge and emergency supply locker. Submit a `StartAction` with a `Recover` proposal naming the move, its fixture target and an authorized approach. Heal supports `self_treat` or `receive_treatment`, Hearten supports `comfort`, and Resupply supports `barter`, `threaten`, `steal`, or `scavenge`. Existing burn choices resolve before recovery effects. Each opportunity has a single established use in this fixture.
+
+- **Heal** clears Wounded when applicable and commits its health gain. On a weak hit, submit `ChooseRecovery` with `lose_momentum` or `sacrifice_resources` to pay the two-point cost.
+- **Hearten** clears Shaken when applicable and commits its spirit gain. On a weak hit, propose the `refuge_alarm` complication through `ResolveConsequence` with a Lose Momentum cost of one.
+- **Resupply** offers `readiness` and, when the proposal identifies the available `oxygen_regulator` as needed, `item`. On a weak hit, select the intended benefit, then resolve the `locker_interlock` obstacle. Diverting power turns off the service lights. A fitting mechanical alternative must settle before the benefit is awarded.
+
+All choices use the current revision and stable operation and action IDs. Misses require contextual Pay the Price, with no recovery benefit. Pending suffer costs use the existing child and continuation operations. Check `outstanding_cost` for actual unpaid debt and the Endure table result for separate follow-up instructions. The pinned Pay the Price random table remains outside execution.
