@@ -73,3 +73,22 @@ fresh_roll = roll_action(base_value=2)
 ```
 
 Both functions return an immutable result with the dice, base value, adds, uncapped total, capped score, ordered challenge comparisons, outcome and match flag. Callers supply an already-authorized base value and adds. `roll_action` draws one d6 and two d10s. Engine tests can pass a deterministic `dice_source(sides)`. The API covers ordinary calculation only. Momentum, asset effects, rerolls and move consequences are outside SF-003.
+
+## Momentum API
+
+```python
+from starforged.rules.action_roll import resolve_action_roll
+from starforged.rules.momentum import Momentum, evaluate_momentum, finalize_momentum_roll
+
+state = Momentum(current=8, applicable_impacts=1)
+ordinary = resolve_action_roll(
+    action_die=4, challenge_die_1=5, challenge_die_2=7, base_value=2
+)
+pending = evaluate_momentum(ordinary, state)
+# After the player's explicit choice, and only if pending.burn_preview is available:
+final = finalize_momentum_roll(pending, burn=True)
+```
+
+The pending result preserves the original roll and reports the effective action die, capped and uncapped totals, outcome and burn preview. A cancelled die is observable through `action_die_cancelled`. Pass `burn=False` to decline and keep the meter. An accepted burn returns the reset meter before any subsequent gains. Callers supply the applicable impact count, including vehicle context, and handle any `unfulfilled_loss` returned by `Momentum.lose`. Changing the count clamps momentum to a reduced maximum as a state invariant. Asset effects, downstream costs and persistence remain separate.
+
+The launcher and developer sync commands share uv cache keys for the local package's source and HTML. A source edit refreshes the local wheel at the same version. An unchanged checkout keeps its cached wheel and locked dependencies.

@@ -28,3 +28,9 @@ testpaths = ["tests"]
 
 [tool.uv]
 required-version = ">=0.13.9"
+# Rebuild the local non-editable wheel when application source or assets change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "src/**/*.py" },
+    { file = "src/**/*.html" },
+]

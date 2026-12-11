@@ -1,11 +1,11 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: SF-003 implementation pending review | Proposed next task: SF-004 momentum mechanics.
+Date: 2026-12-11 | Phase: SF-004 implementation pending review | Proposed next task: condition meters and impacts.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
 - Central ChatGPT design conversation is the decision forum; GitHub is the intended durable source of truth for approved specifications, code and tests. Codex performs bounded implementation tasks.
-- SF-002 was accepted by the central design chat and merged in PR #2. SF-003 starts from merged main at `f9efec6`.
+- SF-002 was accepted by the central design chat and merged in PR #2. SF-003 merged in PR #3 at `c80d902` and was independently reviewed and retrospectively accepted by the central design chat. No revert is required.
 
 ## Decisions
 - F1 approved: constrained AI GM (B).
@@ -33,5 +33,7 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-002 passed all 25 tests on Linux with non-editable locked installs on CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A clean-cache fetch produced the expected schema hash, and its next run succeeded offline. The SF-002 Windows and Linux CI matrix and Windows launcher smoke test also passed.
 - SF-003 adds a deterministic, immutable result for the basic action roll and match flag, plus an engine-owned dice source. The central design chat verified printed pp. 32–34 of the December 2025 rulebook. The official PDFs were unavailable in this workspace.
 - SF-003 passed all 108 tests on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using locked non-editable installations. A reused uv cache initially held the SF-002 wheel. Adding `--reinstall-package starforged` to the locked sync rebuilt the local package before testing. The deterministic suite checks all 21,600 ordered dice cases across 36 base/add pairs.
-- The full action-roll pipeline remains pending, including momentum, asset effects, move eligibility and consequences. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
-- Proposed next bounded task after SF-003 acceptance is SF-004 momentum mechanics, subject to official source verification.
+- SF-004 adds pure momentum meter changes, negative action-die cancellation, burn preview and explicit finalization. The central design chat verified December 2025 printed pp. 35–38, 50–52 and 199. The official PDF was unavailable here. Changing applicable impact count clamps current momentum to a reduced maximum as an implementation invariant.
+- SF-004 passed 194 tests each on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using `uv sync --locked --group test --no-editable` and offline pytest. A clean merged-main export reproduced the stale wheel on a source-only addition. With source-aware uv cache keys, locked offline sync rebuilt the local wheel for the new module and its subsequent edit, then reused it on unchanged sync. The lockfile and launcher commands are unchanged.
+- Full Lose Momentum, asset effects, impact selection and lifecycle, move eligibility, consequences and durable choice persistence remain pending. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
+- Proposed next bounded task after SF-004 acceptance is condition meters and impacts, subject to official source verification.

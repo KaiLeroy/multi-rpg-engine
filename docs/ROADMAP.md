@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-003 — Basic action roll resolution](tasks/SF-003.md). Proposed next bounded task after acceptance: SF-004 momentum mechanics, subject to official source verification.
+Current task: [SF-004 — Momentum mechanics](tasks/SF-004.md). Proposed next bounded task after acceptance: condition meters and impacts, subject to official source verification.
