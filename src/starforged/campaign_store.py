@@ -7,10 +7,11 @@ from pathlib import Path
 
 from .turn import CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
+_ADDITIVE_SCHEMA = 3
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-010 fixture at a new path."
+    "to resume it, or create an SF-011 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -62,12 +63,13 @@ class CampaignStore:
         return sqlite3.connect(f"{self.path.as_uri()}?mode={mode}", uri=True)
 
     @staticmethod
-    def _check_schema(connection: sqlite3.Connection) -> None:
+    def _check_schema(connection: sqlite3.Connection) -> int:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version in _LEGACY_FORMAT:
             raise ValueError(_LEGACY_FORMAT[version])
-        if version != _SCHEMA_VERSION:
+        if version not in {_ADDITIVE_SCHEMA, _SCHEMA_VERSION}:
             raise ValueError("Unsupported campaign schema version")
+        return version
 
     @classmethod
     def _load(cls, connection: sqlite3.Connection) -> CampaignState:
@@ -121,6 +123,13 @@ class CampaignStore:
                 (operation.action_id,),
             ).fetchone():
                 raise OperationConflict("Action ID has already been used")
+
+            if self._check_schema(connection) == _ADDITIVE_SCHEMA:
+                # Version 4 adds optional JSON fields. Verify the existing
+                # journal before versioning it in the same accepted transaction.
+                for (record,) in connection.execute("SELECT event FROM turn_log ORDER BY revision"):
+                    TurnEvent.model_validate_json(record)
+                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
             updated, view = apply(state)
             updated = CampaignState.model_validate(updated)

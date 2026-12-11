@@ -16,6 +16,11 @@ from .rules.momentum import (
 from .rules.progress import ProgressChange, ProgressTrack, Rank
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
 
+HEAL = "starforged/moves/recover/heal"
+HEARTEN = "starforged/moves/recover/hearten"
+RESUPPLY = "starforged/moves/recover/resupply"
+RECOVERY_ITEM = "oxygen_regulator"
+
 FACE_DANGER = "starforged/moves/adventure/face_danger"
 LOSE_MOMENTUM = "starforged/moves/suffer/lose_momentum"
 SACRIFICE_RESOURCES = "starforged/moves/suffer/sacrifice_resources"
@@ -32,11 +37,12 @@ type Revision = Annotated[int, Field(ge=0)]
 type Obligation = Literal[
     "clue", "clue_and_complication", "threat_and_price",
     "access", "access_and_suffer", "access_setback_and_price",
+    "heal_recovery", "hearten_recovery", "resupply_recovery", "recovery_price",
 ]
 type Approach = Literal["edge", "heart", "iron", "shadow", "wits"]
 type Amount = Annotated[int, Field(ge=1)]
-type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "awaiting_suffer", "unsupported", "completed"]
-type FactRole = Literal["scene", "clue", "complication", "threat", "access", "access_setback"]
+type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "awaiting_suffer", "awaiting_recovery", "unsupported", "completed"]
+type FactRole = Literal["scene", "clue", "complication", "threat", "access", "access_setback", "recovery_miss", "hearten_complication", "supply_obstacle"]
 
 
 class TurnRecord(BaseModel):
@@ -92,6 +98,65 @@ class FaceDanger(TurnRecord):
     risk_fact_id: Identifier
     precaution_fact_ids: tuple[Identifier, ...] = ()
     required_modifier: Identifier | None = None
+
+
+type RecoveryMove = Literal[
+    "starforged/moves/recover/heal", "starforged/moves/recover/hearten",
+    "starforged/moves/recover/resupply",
+]
+type RecoveryChoice = Literal["lose_momentum", "sacrifice_resources", "readiness", "item"]
+
+
+class Recover(TurnRecord):
+    kind: Literal["recover"] = "recover"
+    move_id: RecoveryMove
+    target_fact_id: Identifier
+    approach: Literal[
+        "self_treat", "receive_treatment", "comfort", "barter", "threaten", "steal", "scavenge",
+    ]
+    needed_item_id: Identifier | None = None
+    required_modifier: Identifier | None = None
+    progress_track_id: Identifier | None = None
+
+    def stat_value(self, character: Character) -> int:
+        if self.approach == "self_treat":
+            return min(character.iron, character.wits)
+        return {
+            "receive_treatment": character.iron, "comfort": character.heart,
+            "barter": character.heart, "threaten": character.iron,
+            "steal": character.shadow, "scavenge": character.wits,
+        }[self.approach]
+
+
+class RecoveryEffect(TurnRecord):
+    meter: Meter | None = None
+    gained: Annotated[int, Field(ge=0)] = 0
+    cleared: Impact | None = None
+    item_id: Identifier | None = None
+    momentum_gained: Annotated[int, Field(ge=0)] = 0
+
+
+class Recovery(TurnRecord):
+    proposal: Recover
+    legal_choices: tuple[RecoveryChoice, ...] = ()
+    selected: RecoveryChoice | None = None
+    benefit: RecoveryEffect | None = None
+    momentum: Momentum | None = None
+
+
+class RecoverySite(TurnRecord):
+    spent_opportunities: tuple[Identifier, ...] = ()
+    item_available: bool = True
+    owned_items: tuple[Identifier, ...] = ()
+    service_lights: bool = True
+
+    @model_validator(mode="after")
+    def check_transfers(self) -> "RecoverySite":
+        if len(set(self.spent_opportunities)) != len(self.spent_opportunities):
+            raise ValueError("Recovery opportunities can only be spent once")
+        if self.owned_items not in ((), (RECOVERY_ITEM,)) or (self.owned_items and self.item_available):
+            raise ValueError("Recovery item ownership is inconsistent with availability")
+        return self
 
 
 def _suffer_id(value: str) -> bool:
@@ -152,7 +217,7 @@ class Operation(TurnRecord):
 
 class StartAction(Operation):
     kind: Literal["start"] = "start"
-    proposal: Annotated[Observe | Investigate | FaceDanger, Field(discriminator="kind")]
+    proposal: Annotated[Observe | Investigate | FaceDanger | Recover, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -194,6 +259,11 @@ class ChooseSuffer(Operation):
     choice: SufferChoice
 
 
+class ChooseRecovery(Operation):
+    kind: Literal["choose_recovery"] = "choose_recovery"
+    choice: RecoveryChoice
+
+
 class ContinueCost(Operation):
     kind: Literal["continue_cost"] = "continue_cost"
     step_id: Identifier
@@ -201,11 +271,15 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery, Field(discriminator="kind")
 ]
 
 
 def obligation_for(result: FinalizedMomentumRoll, move_id: str = GATHER_INFORMATION) -> Obligation:
+    if move_id in {HEAL, HEARTEN, RESUPPLY}:
+        if result.outcome == "miss":
+            return "recovery_price"
+        return {HEAL: "heal_recovery", HEARTEN: "hearten_recovery", RESUPPLY: "resupply_recovery"}[move_id]
     if move_id == FACE_DANGER:
         if result.outcome == "strong_hit":
             return "access"
@@ -256,7 +330,8 @@ class SufferResolution(TurnRecord):
 class Investigation(TurnRecord):
     action_id: Identifier
     move_id: Literal[
-        "starforged/moves/adventure/gather_information", "starforged/moves/adventure/face_danger"
+        "starforged/moves/adventure/gather_information", "starforged/moves/adventure/face_danger",
+        "starforged/moves/recover/heal", "starforged/moves/recover/hearten", "starforged/moves/recover/resupply",
     ] = GATHER_INFORMATION
     approach: FaceDanger | None = None
     stage: Stage
@@ -273,6 +348,7 @@ class Investigation(TurnRecord):
     progress_payment: ProgressChange | None = None
     unsupported_reason: str | None = None
     suffer: SufferResolution | None = None
+    recovery: Recovery | None = None
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "Investigation":
@@ -289,6 +365,21 @@ class Investigation(TurnRecord):
             raise ValueError("Stored roll does not match the original dice and inputs")
         if (self.move_id == FACE_DANGER) != (self.approach is not None):
             raise ValueError("Face Danger requires its recorded approach")
+        if self.move_id in {HEAL, HEARTEN, RESUPPLY}:
+            if self.recovery is None or self.recovery.proposal.move_id != self.move_id:
+                raise ValueError("Recovery checkpoint requires its original proposal")
+        elif self.recovery is not None:
+            raise ValueError("Unexpected recovery checkpoint")
+        if (self.stage == "awaiting_recovery") != bool(self.recovery and self.recovery.legal_choices):
+            raise ValueError("Recovery choices must match the active stage")
+        if self.recovery:
+            benefit = self.recovery.benefit
+            if (benefit is None) != (self.recovery.momentum is None):
+                raise ValueError("A recovery benefit requires a momentum checkpoint")
+            if benefit is not None and (self.final is None or self.final.outcome == "miss"):
+                raise ValueError("A recovery benefit requires a hit")
+            if self.stage == "completed" and self.final and self.final.outcome != "miss" and benefit is None:
+                raise ValueError("A completed recovery hit requires its committed benefit")
         if (self.stage == "unsupported") != bool(self.required_suffer_move or self.unsupported_reason):
             raise ValueError("Unsupported checkpoint requires a deferred cost or reason")
         if bool(self.costs) != (self.cost_momentum is not None):
@@ -327,7 +418,8 @@ class Investigation(TurnRecord):
 
     @property
     def outstanding_cost(self) -> CostStep | None:
-        if self.stage in {"awaiting_cost", "unsupported"} and self.costs:
+        if (self.stage in {"awaiting_cost", "unsupported"} and self.costs
+            and self.costs[-1].remainder and not (self.suffer and self.suffer.table)):
             return self.costs[-1]
         return None
 
@@ -337,7 +429,7 @@ class Investigation(TurnRecord):
 
     @property
     def required_fate_move(self) -> str | None:
-        if self.obligation in {"threat_and_price", "access_setback_and_price"}:
+        if self.obligation in {"threat_and_price", "access_setback_and_price", "recovery_price"}:
             return PAY_THE_PRICE
         return None
 
@@ -357,6 +449,7 @@ class CampaignState(TurnRecord):
     pending: Investigation | None = None
     hatch_access: Literal["jammed", "open", "obstructed"] | None = None
     active_track: ActiveTrack | None = None
+    recovery_site: RecoverySite | None = None
 
     @model_validator(mode="after")
     def check_state(self) -> "CampaignState":
@@ -364,13 +457,17 @@ class CampaignState(TurnRecord):
         known = set(self.known_fact_ids)
         if len(fact_ids) != len(self.facts) or len(known) != len(self.known_fact_ids) or not known <= fact_ids:
             raise ValueError("Campaign fact and knowledge IDs must be unique and consistent")
+        if self.recovery_site and not set(self.recovery_site.spent_opportunities) <= known:
+            raise ValueError("Spent recovery opportunities must be known fixture facts")
         if self.pending is not None:
             if self.pending.stage == "completed":
                 raise ValueError("A completed investigation cannot be pending")
             stat = self.pending.approach.approach if self.pending.approach else "wits"
-            if self.pending.roll.original.base_value != getattr(self.character, stat):
+            recovery = self.pending.recovery
+            base = recovery.proposal.stat_value(self.character) if recovery else getattr(self.character, stat)
+            if self.pending.roll.original.base_value != base:
                 raise ValueError("Pending roll must use the character's stored stat")
-            expected = self.pending.cost_momentum or (
+            expected = self.pending.cost_momentum or (recovery and recovery.momentum) or (
                 self.pending.final.momentum if self.pending.final else self.pending.roll.momentum
             )
             if self.character.momentum != expected:
@@ -392,6 +489,8 @@ class TurnView(TurnRecord):
     spirit: int | None = None
     impacts: tuple[Impact, ...] = ()
     active_track: ActiveTrack | None = None
+    owned_items: tuple[Identifier, ...] = ()
+    service_lights: bool | None = None
 
 
 class TurnEvent(TurnRecord):
@@ -400,7 +499,9 @@ class TurnEvent(TurnRecord):
     view: TurnView
 
 
-def research_fixture(campaign_id: str, character_id: str, *, with_access: bool = False) -> CampaignState:
+def research_fixture(
+    campaign_id: str, character_id: str, *, with_access: bool = False, with_recovery: bool = False,
+) -> CampaignState:
     """Test-only scene and character, independent of the final scenario canon."""
     access_facts = (
         Fact(fact_id="service_hatch", role="scene", text="The service hatch is partially jammed."),
@@ -409,6 +510,16 @@ def research_fixture(campaign_id: str, character_id: str, *, with_access: bool =
         Fact(fact_id="hatch_open", role="access", text="The hatch opens a route into the sealed section."),
         Fact(fact_id="hatch_obstructed", role="access_setback", text="The guide rail binds and the hatch seals shut. This route is blocked."),
     ) if with_access else ()
+    recovery_facts = (
+        Fact(fact_id="aid_station", role="scene", text="A medical station has clean dressings and a visiting medic offers treatment."),
+        Fact(fact_id="quiet_refuge", role="scene", text="A shielded refuge offers a rare moment of respite."),
+        Fact(fact_id="supply_locker", role="scene", text="A communal emergency locker contains field supplies and one spare oxygen regulator."),
+        Fact(fact_id="aid_setback", role="recovery_miss", text="The station loses its sterile seal before treatment can finish. This source of aid is lost."),
+        Fact(fact_id="refuge_setback", role="recovery_miss", text="The refuge's shielding fails and the noise drives you out without comfort."),
+        Fact(fact_id="locker_setback", role="recovery_miss", text="The locker access freezes. Its supplies remain out of reach."),
+        Fact(fact_id="refuge_alarm", role="hearten_complication", text="An alarm interrupts your rest and costs precious time."),
+        Fact(fact_id="locker_interlock", role="supply_obstacle", text="The locker interlock must be bypassed by diverting power from the service lights or paying a fitting cost to keep them running."),
+    ) if with_recovery else ()
     return CampaignState(
         campaign_id=campaign_id,
         character=Character(
@@ -421,9 +532,11 @@ def research_fixture(campaign_id: str, character_id: str, *, with_access: bool =
             Fact(fact_id="purge_warning", role="complication", text="The archive is scheduled to purge before the next shift."),
             Fact(fact_id="sealed_transfer", role="threat", text="The terminal records a transfer of the required data to a sealed section. The terminal route can no longer recover it."),
             *access_facts,
+            *recovery_facts,
         ),
-        known_fact_ids=("terminal", *(fact.fact_id for fact in access_facts if fact.role == "scene")),
+        known_fact_ids=("terminal", *(fact.fact_id for fact in (*access_facts, *recovery_facts) if fact.role == "scene")),
         hatch_access="jammed" if with_access else None,
         active_track=ActiveTrack(track_id="research_vow", track=ProgressTrack(Rank.FORMIDABLE, 8))
         if with_access else None,
+        recovery_site=RecoverySite() if with_recovery else None,
     )
