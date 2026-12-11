@@ -1,11 +1,11 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: SF-001 implemented, acceptance pending review | Next after acceptance: SF-002.
+Date: 2026-12-11 | Phase: SF-002 import pending review | Next after acceptance: SF-003.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
 - Central ChatGPT design conversation is the decision forum; GitHub is the intended durable source of truth for approved specifications, code and tests. Codex performs bounded implementation tasks.
-- SF-001 development is based on GitHub main at `e2d3dee` in `KaiLeroy/multi-rpg-engine`.
+- SF-002 is based on merged SF-001 at `caf3822` in `KaiLeroy/multi-rpg-engine`.
 
 ## Decisions
 - F1 approved: constrained AI GM (B).
@@ -22,12 +22,14 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 ## Reference inventory
 - Official rulebook PDF: digital edition updated December 2025. Asset cards PDF: updated January 2023. Official references govern discrepancies. PDFs remain in project sources; do not redistribute or commit them by default.
 - Supplied Datasworn archive: `datasworn-main.zip`; SHA-256 `18fa9f25baccad8a0c35bf7a0fed51504af69133481aac26717ff71a8c5508c9`.
-- Candidate source JSON: `datasworn-main/datasworn/starforged/starforged.json`; SHA-256 `b42678352dbe0f547fa8b89d8978690db0efd2985594332b8334dde2614b5ce5`. Prior inspection reported v0.0.10, 56 move records and 87 asset records; verify counts/schema/IDs during import. Package license in archive distinguishes CC BY 4.0 text/data from artwork with other restrictions. Retain attribution and verify license before distribution. Datasworn is not executable rules logic.
+- Candidate source JSON: `datasworn-main/datasworn/starforged/starforged.json`; SHA-256 `b42678352dbe0f547fa8b89d8978690db0efd2985594332b8334dde2614b5ce5`. The supplied v0.0.10 JSON and schema match the documented hashes and upstream commit `e4dbbd92`. The data is CC BY 4.0. The upstream MIT declaration for the schema is verified, and the full MIT notice is outstanding. The schema remains in a verified, ignored local cache populated by setup, the Windows launcher or CI. See `data/datasworn/PROVENANCE.md`.
 
 ## Current gate and blockers
 - SF-001 adds the loopback FastAPI skeleton and isolated SQLite smoke test. The original skeleton was run locally by the user after installing Python 3.12. The revised setup uses uv and a committed lockfile for CPython 3.12–3.15.
 - `Launch.bat` can provision user-scoped uv and Python, synchronize the locked app environment, verify the HTTP backend and then open the browser. Repeat launch reuses the environment. The launcher leaves campaign data and settings alone.
 - Linux validation passed all four tests on Python 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A non-editable runtime sync reused all installed packages offline and served both HTTP routes on loopback. GitHub Actions runs the four-minor matrix on Linux and Windows and checks Windows bootstrap and offline repeat startup without opening a browser.
-- Physical double-click and default-browser opening remain pending desktop validation. The scheduled latest-stable probe is configured for use from the default branch. Review and acceptance remain pending in PR #1.
-- Rules coverage remains unimplemented. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
-- Next after accepted SF-001: SF-002 import pinned reference data, build source ID index and verify first rules subset. Provide supplied archive to implementation environment if required; do not substitute a newer snapshot silently.
+- Physical double-click and default-browser opening remain pending desktop validation. The scheduled latest-stable probe is configured for use from the default branch. SF-001 was accepted and merged in PR #1.
+- SF-002 indexes 833 explicit IDs, including 56 standard moves in 12 categories, 12 nested asset moves, 87 assets in 6 collections, and 262 oracle tables across 14 top-level oracle collections. Lookup is read-only. Core oracle rows use explicit input and inclusive ranges.
+- SF-002 passed all 25 tests on Linux with non-editable locked installs on CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A clean-cache fetch produced the expected schema hash, and its next run succeeded offline. The Windows and Linux CI matrix and Windows launcher smoke test exercise the review branch.
+- Official book and asset card verification is pending in the central design chat. Rules execution remains unimplemented. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
+- Next after accepted SF-002: SF-003 basic action roll resolution, after official references for that behavior are verified.

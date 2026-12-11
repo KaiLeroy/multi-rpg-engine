@@ -1,20 +1,28 @@
-# Rules coverage — initial register
+# Starforged rules coverage
 
-No rule is implemented or fully audited. This is a candidate queue, not a complete scenario dependency graph. Source pages are printed rulebook pages (not PDF page indices); verify exact text, edition differences, stable IDs, dependencies, all reachable branches and test evidence during SF-002 and later tasks.
+**Imported** means the exact Datasworn record is available through the read-only index. **Reference-verified** requires comparison with the applicable official edition. **Implemented** requires executable mechanics and tests for the supported branches and their dependencies. SF-002 imports reference data and supports deterministic row lookup for four tables. All mechanical execution remains unimplemented.
 
-| Rule group | Reference pages | Status |
-|---|---|---|
-| Action rolls, matches | 32–34 | Not implemented |
-| Momentum | 35–38 | Not implemented |
-| Progress tracks and rolls | 39–43 | Not implemented |
-| Legacy and experience | 44–46, 224–225 | Not implemented |
-| Meters and impacts | 47–53 | Not implemented |
-| Assets, selected Tech ability | 54–59; asset cards | Candidate, not implemented |
-| Face Danger, Secure an Advantage, Gather Information, Compel, Check Your Gear | 147–150, 153 | Candidate, not implemented |
-| Vow moves | 156–160 | Candidate, not implemented |
-| Lose Momentum, Endure Harm, Endure Stress, Sacrifice Resources | 199–205 | Candidate, not implemented |
-| Heal, Hearten, Resupply, Repair | 210–214 | Candidate, not implemented |
-| Threshold dependencies | 217–220 | Candidate, not implemented |
-| Ask the Oracle, Pay the Price | 229–232 | Candidate, not implemented |
+Page numbers below are printed references from the snapshot metadata and existing coverage register. Verification against the December 2025 rulebook and January 2023 asset cards is pending in the central design chat. Those official files were unavailable in this workspace.
 
-For each implemented rule record exact source/ID, branches and prerequisites, handler, tests and verification status. Unimplemented rules must be reported explicitly; do not silently use the AI as a substitute. Do not certify a playable path if reachable required consequences lack support. Full combat, sector generation and broad assets are deferred.
+| Rule or reference | Exact Datasworn ID or source location | Printed reference | Data | Official verification | Mechanics and dependencies to review |
+|---|---|---|---|---|---|
+| Face Danger | `starforged/moves/adventure/face_danger` | 147 | Imported | Pending | Not implemented. Check action roll outcomes and consequences. |
+| Secure an Advantage | `starforged/moves/adventure/secure_an_advantage` | 148 | Imported | Pending | Not implemented. Check eligible stats and hit choices. |
+| Gather Information | `starforged/moves/adventure/gather_information` | 149 | Imported | Pending | Not implemented. Check action roll outcomes and Pay the Price. |
+| Ask the Oracle | `starforged/moves/fate/ask_the_oracle` | 229–231 | Imported | Pending | Not implemented. Check question types, odds and interpretation. |
+| Pay the Price | `starforged/moves/fate/pay_the_price`, table `starforged/oracles/moves/pay_the_price` | 232 | Imported | Pending | Not implemented. Check consequence choices, table effects and follow-ups. |
+| Tech ability 1 | `starforged/assets/path/tech/abilities/0` | Tech asset card (unpaginated), rulebook 54–59 for asset rules | Imported | Pending | Not implemented. Check applicability, weak-hit option and reroll timing. |
+| Core Action, Theme, Descriptor, Focus | `starforged/oracles/core/action`, `starforged/oracles/core/theme`, `starforged/oracles/core/descriptor`, `starforged/oracles/core/focus` | 296–299 per the snapshot | Imported | Pending | Not implemented. Explicit roll values can be looked up without rolling or interpreting. |
+| Action rolls and matches | No standalone roll procedure ID in the snapshot. Stats are under `rules.stats`. | 32–34 | Stats imported | Pending | Not implemented. Check action score, ties and matching challenge dice. |
+| Momentum | No standalone procedure ID in the snapshot. | 35–38 | Official text needed | Pending | Not implemented. Check reset, burning and negative momentum. |
+| Progress tracks and rolls | Legacy tracks are under `rules.special_tracks`. | 39–43, 44–46 | Tracks imported | Pending | Not implemented. Check progress scoring and available modifiers. |
+| Meters and impacts | `rules.condition_meters`, `rules.impacts` | 47–53 | Imported | Pending | Not implemented. Check meter limits and impact interactions. |
+
+Later coverage includes Check Your Gear (153), vow moves (156–160), legacy and experience (44–46, 224–225), Lose Momentum, Endure Harm, Endure Stress and Sacrifice Resources (199–205), Heal, Hearten, Resupply and Repair (210–214), and threshold moves (217–220). Verify exact IDs and reachable dependencies as their scope is established.
+
+## Discrepancies and reconciliation
+
+- The snapshot cites the May 2022 sources. The exact differences from the supplied later official editions remain unknown until those files are compared.
+- The published core package's commit metadata points to `daf0aeec`. Its schema matches the pack, but its Starforged JSON differs. Both supplied JSON files match upstream commit `e4dbbd92`. The loader enforces the supplied hashes.
+- The standard move list has 56 entries. The complete index has 68 typed moves because 12 live under asset abilities. Asset abilities, including Tech's first ability, have their own IDs and retain the source's zero-based suffixes. These classifications carry no execution semantics.
+- Compare each candidate record against the exact official edition, recording page or card, wording or timing discrepancies, prerequisites, outcomes and required follow-ups. Record the official reconciliation before implementing a handler. Keep upstream reference bytes unchanged. If either source is missing or ambiguous, leave verification pending and record the unresolved question for design review.

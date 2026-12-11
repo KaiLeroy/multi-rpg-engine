@@ -1,1 +1,4 @@
 Launch.bat text eol=crlf
+# Source hashes refer to the supplied bytes on every platform.
+data/datasworn/*.json -text
+data/datasworn/LICENSE-starforged.md -text
