@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-009 — Contextual consequences and Face Danger](tasks/SF-009.md). Proposed next task after acceptance: additional suffer, recovery and threshold branches for the same fixture, particularly Endure Harm and Endure Stress, subject to central design review and source verification.
+Current task: [SF-010 — Durable Endure Harm and Endure Stress](tasks/SF-010.md). Proposed next task after acceptance: targeted recovery and threshold/vow dependencies for the same fixture, subject to central design review and source verification.

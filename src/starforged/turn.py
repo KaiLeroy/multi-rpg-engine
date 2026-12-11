@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .rules.action_roll import resolve_action_roll
-from .rules.conditions import Conditions
+from .rules.conditions import Conditions, Impact, Meter
 from .rules.momentum import (
     FinalizedMomentumRoll,
     Momentum,
@@ -14,6 +14,7 @@ from .rules.momentum import (
     finalize_momentum_roll,
 )
 from .rules.progress import ProgressChange, ProgressTrack, Rank
+from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
 
 FACE_DANGER = "starforged/moves/adventure/face_danger"
 LOSE_MOMENTUM = "starforged/moves/suffer/lose_momentum"
@@ -34,7 +35,7 @@ type Obligation = Literal[
 ]
 type Approach = Literal["edge", "heart", "iron", "shadow", "wits"]
 type Amount = Annotated[int, Field(ge=1)]
-type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "unsupported", "completed"]
+type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "awaiting_suffer", "unsupported", "completed"]
 type FactRole = Literal["scene", "clue", "complication", "threat", "access", "access_setback"]
 
 
@@ -107,12 +108,13 @@ class SufferCost(TurnRecord):
     def check_route(self) -> "SufferCost":
         if not _suffer_id(self.move_id):
             raise ValueError("A mechanical cost must identify a suffer move")
-        if self.move_id != LOSE_MOMENTUM and (
+        if self.move_id not in {LOSE_MOMENTUM, ENDURE_HARM, ENDURE_STRESS} and (
             self.alternate_move_id is not None or self.progress_track_id is not None
         ):
-            raise ValueError("Only Lose Momentum has supported continuation proposals")
+            raise ValueError("This cost cannot accept Lose Momentum continuation proposals")
         if self.alternate_move_id is not None and (
-            not _suffer_id(self.alternate_move_id) or self.alternate_move_id == self.move_id
+            not _suffer_id(self.alternate_move_id)
+            or self.alternate_move_id in {self.move_id, LOSE_MOMENTUM}
         ):
             raise ValueError("Alternate cost must use a different suffer move")
         return self
@@ -179,6 +181,19 @@ class ResolveConsequence(Operation):
         return self
 
 
+type SufferChoice = Literal[
+    "resist", "accept_loss", "burn", "decline_burn", "recover", "gain_momentum",
+    "trade_momentum", "press_on", "lose_meter", "lose_momentum", "mark_temporary",
+    "mark_permanent", "roll_table",
+]
+
+
+class ChooseSuffer(Operation):
+    kind: Literal["choose_suffer"] = "choose_suffer"
+    child_id: Identifier
+    choice: SufferChoice
+
+
 class ContinueCost(Operation):
     kind: Literal["continue_cost"] = "continue_cost"
     step_id: Identifier
@@ -186,7 +201,7 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer, Field(discriminator="kind")
 ]
 
 
@@ -202,6 +217,40 @@ def obligation_for(result: FinalizedMomentumRoll, move_id: str = GATHER_INFORMAT
     if result.outcome == "weak_hit":
         return "clue_and_complication"
     return "threat_and_price"
+
+
+class SufferResolution(TurnRecord):
+    child_id: Identifier
+    parent_action_id: Identifier
+    initial_step_id: Identifier
+    move_id: Literal["starforged/moves/suffer/endure_harm", "starforged/moves/suffer/endure_stress"]
+    stage: Literal["resistance", "burn", "hit", "miss_cost", "impact", "cost", "blocked", "completed"]
+    legal_choices: tuple[SufferChoice, ...] = ()
+    decisions: tuple[SufferChoice, ...] = ()
+    continuation: Literal["resistance", "recovery", "miss"] | None = None
+    routing: SufferCost
+    roll: MomentumRoll | None = None
+    final: FinalizedMomentumRoll | None = None
+    impact: Impact | None = None
+    table: SufferTableResult | None = None
+    continuations: tuple[CostOption, ...] = ()
+    progress_payments: tuple[ProgressChange, ...] = ()
+
+    @property
+    def meter(self) -> Meter:
+        return Meter.HEALTH if self.move_id == ENDURE_HARM else Meter.SPIRIT
+
+    @property
+    def stat(self) -> str:
+        return "iron" if self.move_id == ENDURE_HARM else "heart"
+
+    @property
+    def temporary(self) -> Impact:
+        return Impact.WOUNDED if self.move_id == ENDURE_HARM else Impact.SHAKEN
+
+    @property
+    def permanent(self) -> Impact:
+        return Impact.PERMANENTLY_HARMED if self.move_id == ENDURE_HARM else Impact.TRAUMATIZED
 
 
 class Investigation(TurnRecord):
@@ -223,6 +272,7 @@ class Investigation(TurnRecord):
     selected_cost_option: CostOption | None = None
     progress_payment: ProgressChange | None = None
     unsupported_reason: str | None = None
+    suffer: SufferResolution | None = None
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "Investigation":
@@ -246,9 +296,20 @@ class Investigation(TurnRecord):
         if (self.stage == "awaiting_cost") != bool(self.legal_cost_options):
             raise ValueError("Pending cost choices must be recorded")
         if self.stage == "awaiting_cost" and (
-            len(self.costs) != 1 or not self.costs[-1].remainder
+            not self.costs or not self.costs[-1].remainder
         ):
             raise ValueError("Cost choices require one unpaid initial cost")
+        if self.suffer:
+            if (self.suffer.parent_action_id != self.action_id
+                or self.suffer.initial_step_id not in {cost.step_id for cost in self.costs}):
+                raise ValueError("Suffer checkpoint must reference its parent action and cost")
+            expected_stage = {
+                "cost": "awaiting_cost", "blocked": "unsupported", "completed": "completed",
+            }.get(self.suffer.stage, "awaiting_suffer")
+            if self.stage != expected_stage:
+                raise ValueError("Suffer stage does not match its parent checkpoint")
+        elif self.stage == "awaiting_suffer":
+            raise ValueError("A suffer choice needs a child resolution")
         eligible = self.roll.burn_preview is not None
         if self.stage == "awaiting_burn":
             if not eligible or any(item is not None for item in (self.burn_choice, self.final, self.obligation)):
@@ -327,6 +388,9 @@ class TurnView(TurnRecord):
     investigation: Investigation | None = None
     hatch_access: Literal["jammed", "open", "obstructed"] | None = None
     supply: int | None = None
+    health: int | None = None
+    spirit: int | None = None
+    impacts: tuple[Impact, ...] = ()
     active_track: ActiveTrack | None = None
 
 
@@ -340,7 +404,7 @@ def research_fixture(campaign_id: str, character_id: str, *, with_access: bool =
     """Test-only scene and character, independent of the final scenario canon."""
     access_facts = (
         Fact(fact_id="service_hatch", role="scene", text="The service hatch is partially jammed."),
-        Fact(fact_id="hatch_risk", role="scene", text="Forcing the hatch risks binding its guide rail or wasting repair supplies."),
+        Fact(fact_id="hatch_risk", role="scene", text="The guide rail can bind, wasting time or repair supplies. Forcing it could strain your arm or rattle your resolve."),
         Fact(fact_id="safety_tether", role="scene", text="The anchored safety tether keeps you clear of the drop beside the hatch."),
         Fact(fact_id="hatch_open", role="access", text="The hatch opens a route into the sealed section."),
         Fact(fact_id="hatch_obstructed", role="access_setback", text="The guide rail binds and the hatch seals shut. This route is blocked."),
