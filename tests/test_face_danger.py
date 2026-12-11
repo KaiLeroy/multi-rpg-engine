@@ -26,7 +26,7 @@ from starforged.turn import (
     research_fixture,
 )
 
-_HARM = "starforged/moves/suffer/endure_harm"
+_UNSUPPORTED = "starforged/moves/suffer/withstand_damage"
 _VOW = "research_vow"
 
 
@@ -308,15 +308,15 @@ def test_unsupported_alternate_retains_original_partial_payment_and_required_cos
     engine = GameplayController(store, dice_source=Dice(4, 9, 10))
     rolled = engine.submit(attempt())
     pending = engine.submit(consequence(rolled, price="suffer", cost=SufferCost(
-        move_id=LOSE_MOMENTUM, amount=3, alternate_move_id=_HARM, progress_track_id=_VOW,
+        move_id=LOSE_MOMENTUM, amount=3, alternate_move_id=_UNSUPPORTED, progress_track_id=_VOW,
     )))
-    request = continue_with(pending, "alternate", _HARM)
+    request = continue_with(pending, "alternate", _UNSUPPORTED)
     unsupported = engine.submit(request)
     assert unsupported.stage == "unsupported"
     first, second = unsupported.investigation.costs
     assert (first.requested, first.applied) == (3, 1)
-    assert (second.move_id, second.requested, second.applied, second.remainder) == (_HARM, 2, 0, 2)
-    assert unsupported.investigation.required_suffer_move == _HARM
+    assert (second.move_id, second.requested, second.applied, second.remainder) == (_UNSUPPORTED, 2, 0, 2)
+    assert unsupported.investigation.required_suffer_move == _UNSUPPORTED
     engine = GameplayController(CampaignStore(path), dice_source=Dice())
     assert engine.submit(request) == unsupported
     with pytest.raises(TurnRejected, match="not awaiting"):

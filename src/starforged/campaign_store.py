@@ -7,11 +7,12 @@ from pathlib import Path
 
 from .turn import CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 2
-_LEGACY_FORMAT = (
-    "SF-008 schema v1 cannot be opened by this release. Keep the file and use the SF-008 "
-    "checkout to resume it, or create an SF-009 fixture at a new path."
-)
+_SCHEMA_VERSION = 3
+_LEGACY_FORMAT = {
+    version: f"{release} schema v{version} is preserved; use the {release} checkout "
+    "to resume it, or create an SF-010 fixture at a new path."
+    for version, release in ((1, "SF-008"), (2, "SF-009"))
+}
 
 
 class OperationConflict(ValueError):
@@ -35,8 +36,8 @@ class CampaignStore:
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version == 1:
-                raise ValueError(_LEGACY_FORMAT)
+            if version in _LEGACY_FORMAT:
+                raise ValueError(_LEGACY_FORMAT[version])
             if version or connection.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
             ).fetchone():
@@ -63,8 +64,8 @@ class CampaignStore:
     @staticmethod
     def _check_schema(connection: sqlite3.Connection) -> None:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version == 1:
-            raise ValueError(_LEGACY_FORMAT)
+        if version in _LEGACY_FORMAT:
+            raise ValueError(_LEGACY_FORMAT[version])
         if version != _SCHEMA_VERSION:
             raise ValueError("Unsupported campaign schema version")
 
