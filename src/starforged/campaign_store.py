@@ -7,11 +7,11 @@ from pathlib import Path
 
 from .turn import CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 4
-_ADDITIVE_SCHEMA = 3
+_SCHEMA_VERSION = 5
+_ADDITIVE_SCHEMAS = {3, 4}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-011 fixture at a new path."
+    "to resume it, or create an SF-012 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -32,7 +32,7 @@ class CampaignStore:
 
     def initialize(self, state: CampaignState) -> None:
         state = CampaignState.model_validate(state)
-        if state.revision != 0 or state.pending is not None:
+        if state.revision != 0 or state.pending is not None or state.quest_pending is not None:
             raise ValueError("A new campaign must have revision zero and no pending action")
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -55,7 +55,7 @@ class CampaignStore:
             connection.execute(
                 "CREATE UNIQUE INDEX one_start_per_action ON turn_log (action_id) WHERE started = 1"
             )
-            connection.execute("INSERT INTO campaign VALUES (1, ?)", (state.model_dump_json(),))
+            connection.execute("INSERT INTO campaign VALUES (1, ?)", (state.model_dump_json(round_trip=True),))
             connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _connect(self, *, write: bool = False) -> sqlite3.Connection:
@@ -67,7 +67,7 @@ class CampaignStore:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version in _LEGACY_FORMAT:
             raise ValueError(_LEGACY_FORMAT[version])
-        if version not in {_ADDITIVE_SCHEMA, _SCHEMA_VERSION}:
+        if version not in _ADDITIVE_SCHEMAS | {_SCHEMA_VERSION}:
             raise ValueError("Unsupported campaign schema version")
         return version
 
@@ -124,8 +124,8 @@ class CampaignStore:
             ).fetchone():
                 raise OperationConflict("Action ID has already been used")
 
-            if self._check_schema(connection) == _ADDITIVE_SCHEMA:
-                # Version 4 adds optional JSON fields. Verify the existing
+            if self._check_schema(connection) in _ADDITIVE_SCHEMAS:
+                # Versions 4 and 5 add optional JSON fields. Verify the existing
                 # journal before versioning it in the same accepted transaction.
                 for (record,) in connection.execute("SELECT event FROM turn_log ORDER BY revision"):
                     TurnEvent.model_validate_json(record)
@@ -140,10 +140,10 @@ class CampaignStore:
                 operation=operation, previous_momentum=state.character.momentum.current, view=view
             )
             connection.execute(
-                "UPDATE campaign SET state = ? WHERE singleton = 1", (updated.model_dump_json(),)
+                "UPDATE campaign SET state = ? WHERE singleton = 1", (updated.model_dump_json(round_trip=True),)
             )
             connection.execute(
                 "INSERT INTO turn_log VALUES (?, ?, ?, ?, ?)",
-                (revision, operation.operation_id, operation.action_id, int(started), event.model_dump_json()),
+                (revision, operation.operation_id, operation.action_id, int(started), event.model_dump_json(round_trip=True)),
             )
             return view

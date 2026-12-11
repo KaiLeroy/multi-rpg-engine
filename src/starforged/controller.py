@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pydantic import TypeAdapter
 
 from .campaign_store import CampaignStore
+from .quests import TurnRejected, continue_quest, start_quest
 from .rules.action_roll import _roll_die, roll_action
 from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
@@ -23,6 +24,13 @@ from .turn import (
     Character,
     ChooseBurn,
     ChooseRecovery,
+    ChooseQuest,
+    FulfillVow,
+    ForsakeVow,
+    QuestCheckpoint,
+    QuestInteraction,
+    ReachMilestone,
+    SwearVow,
     ChooseSuffer,
     ContinueCost,
     CostOption,
@@ -53,10 +61,6 @@ _RECOVERY_APPROACHES = {
 _RECOVERY_MISS_FACTS = {HEAL: "aid_setback", HEARTEN: "refuge_setback", RESUPPLY: "locker_setback"}
 
 
-class TurnRejected(ValueError):
-    """The proposed operation is outside the current legal fixture path."""
-
-
 class GameplayController:
     def __init__(
         self, store: CampaignStore, *, dice_source: Callable[[int], int] = _roll_die,
@@ -79,6 +83,13 @@ class GameplayController:
         if isinstance(operation, StartAction):
             return self._start(state, operation)
 
+        quest = state.quest_pending
+        if quest is not None and isinstance(operation, (ChooseBurn, ChooseQuest)):
+            if quest.action_id != operation.action_id:
+                raise TurnRejected("No pending quest checkpoint for this action")
+            return _quest_view(*continue_quest(state, quest, operation, self._dice_source))
+        if isinstance(operation, ChooseQuest):
+            raise TurnRejected("No pending quest choice for this action")
         pending = state.pending
         if pending is None or pending.action_id != operation.action_id:
             raise TurnRejected("No pending checkpoint for this action")
@@ -95,9 +106,11 @@ class GameplayController:
         return _resolve_consequence(state, pending, operation, self)
 
     def _start(self, state: CampaignState, operation: StartAction) -> tuple[CampaignState, TurnView]:
-        if state.pending is not None:
+        if state.pending is not None or state.quest_pending is not None:
             raise TurnRejected("Resolve the pending action before starting another")
         proposal = operation.proposal
+        if isinstance(proposal, (SwearVow, QuestInteraction, ReachMilestone, FulfillVow, ForsakeVow)):
+            return _quest_view(*start_quest(state, operation.action_id, proposal, self._dice_source))
         facts = {fact.fact_id: fact for fact in state.facts}
         known = set(state.known_fact_ids)
         if isinstance(proposal, Observe):
@@ -124,8 +137,7 @@ class GameplayController:
             ):
                 raise TurnRejected("The specific item is unavailable for this recovery")
             if proposal.progress_track_id is not None and (
-                proposal.move_id != HEAL or state.active_track is None
-                or state.active_track.track_id != proposal.progress_track_id
+                proposal.move_id != HEAL or state.payment_track(proposal.progress_track_id) is None
             ):
                 raise TurnRejected("Recovery cannot use the proposed progress track")
             approach = None
@@ -177,6 +189,7 @@ def _view(
     action_id: str,
     *,
     investigation: Investigation | None = None,
+    quest: QuestCheckpoint | None = None,
     fact_ids: tuple[str, ...] = (),
 ) -> TurnView:
     visible = {
@@ -184,7 +197,8 @@ def _view(
     }
     return TurnView(
         revision=state.revision, action_id=action_id,
-        stage=investigation.stage if investigation else "observed",
+        stage=quest.stage if quest else investigation.stage if investigation else "observed",
+        quest=quest, vows=state.vows, quests_legacy=state.quests_legacy,
         momentum=state.character.momentum.current, research_access=state.research_access,
         investigation=investigation, hatch_access=state.hatch_access,
         supply=state.character.conditions.supply, active_track=state.active_track,
@@ -194,6 +208,11 @@ def _view(
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
+
+
+def _quest_view(state: CampaignState, quest: QuestCheckpoint) -> tuple[CampaignState, TurnView]:
+    state = state.model_copy(update={"quest_pending": None if quest.stage == "quest_completed" else quest})
+    return state, _view(state, quest.action_id, quest=quest)
 
 
 def _pending_view(
@@ -298,7 +317,7 @@ def _resolve_consequence(
     if cost is not None and cost.amount > 3:
         raise TurnRejected("This fixture supports contextual costs from one to three points")
     if cost is not None and cost.progress_track_id is not None and (
-        state.active_track is None or cost.progress_track_id != state.active_track.track_id
+        state.payment_track(cost.progress_track_id) is None
     ):
         raise TurnRejected("Proposed track is not the relevant fixture track")
 
@@ -390,8 +409,8 @@ def _start_cost(
     if cost.move_id == LOSE_MOMENTUM:
         if cost.alternate_move_id is not None:
             options.append(CostOption(kind="alternate", target_id=cost.alternate_move_id))
-        track = state.active_track
-        if (track and cost.progress_track_id == track.track_id
+        track = state.payment_track(cost.progress_track_id) if cost.progress_track_id else None
+        if (track
             and track.track.ticks >= track.track.ticks_per_mark):
             options.append(CostOption(kind="progress", target_id=track.track_id))
 
@@ -426,12 +445,17 @@ def _continue_cost(
             "legal_cost_options": (), "selected_cost_option": option,
         })
     if option.kind == "progress":
-        track = state.active_track
-        if (track is None or track.track_id != option.target_id
-            or track.track.ticks < track.track.ticks_per_mark):
+        track = state.payment_track(option.target_id)
+        if track is None or track.track.ticks < track.track.ticks_per_mark:
             raise TurnRejected("The selected track cannot pay one full rank unit")
         payment = track.track.clear()
-        state = state.model_copy(update={"active_track": track.model_copy(update={"track": payment.track})})
+        if state.vows:
+            state = state.model_copy(update={"vows": tuple(
+                vow.model_copy(update={"track": payment.track}) if vow.vow_id == option.target_id else vow
+                for vow in state.vows
+            )})
+        else:
+            state = state.model_copy(update={"active_track": track.model_copy(update={"track": payment.track})})
         if pending.suffer:
             child = pending.suffer
             pending = pending.model_copy(update={"suffer": child.model_copy(update={
