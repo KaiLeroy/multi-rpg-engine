@@ -187,6 +187,18 @@ with TemporaryDirectory() as folder:
     ))
 ```
 
-Schema v1 stores the current typed snapshot and a journal entry per accepted operation in one transaction. Use stable action and operation IDs and the current revision for new work. Replaying the same request returns its original committed view, even after later checkpoints. Conflicting IDs and stale revisions are rejected. `view()` reads the latest committed player view. `CampaignStore.load()` and `history()` are internal inspection tools and may contain hidden facts or technical proposals.
+Schema v2 stores the current typed snapshot and a journal entry per accepted operation in one transaction. Use stable action and operation IDs and the current revision for new work. Replaying the same request returns its original committed view, even after later checkpoints. Conflicting IDs and stale revisions are rejected. `view()` reads the latest committed player view. `CampaignStore.load()` and `history()` are internal inspection tools and may contain hidden facts or technical proposals.
 
 The fixture supports one investigation of this terminal and subsequent observations of known facts. Contextual eligibility and narrative fit belong to adjudication. The engine validates IDs, stage and supported obligations, owns dice and mechanical effects, and returns facts for narration only after commit. Full Gather Information and Pay the Price coverage, oracle inspiration in this handler, arbitrary consequence routing, scenario canon, browser play, and general campaign persistence are outside this slice.
+
+## Scripted access and contextual costs
+
+Create the extended research fixture with `research_fixture("research-test", "test-character", with_access=True)`. It adds a jammed service hatch, known risk and precaution facts, and one pre-established ranked progress track. The original research-only fixture remains available through the same function.
+
+Submit a `StartAction` with a `FaceDanger` proposal for `service_hatch`. Choose the contextual `approach` from `edge`, `heart`, `iron`, `shadow`, or `wits`, with `risk_fact_id="hatch_risk"` and any known precaution, such as `precaution_fact_ids=("safety_tether",)`. The engine uses the stored stat. Use the existing `ChooseBurn` operation if offered.
+
+A Face Danger consequence proposal names the recorded `obligation`, `target_fact_id`, approved `effect` and fixture facts. Opening the route uses `effect="open_access"` and `fact_ids=("hatch_open",)`. The fixture's miss uses `effect="obstruct_access"` and `fact_ids=("hatch_obstructed",)`. A strong hit earns +1 momentum. A weak hit succeeds and requires `price="suffer"` with a `SufferCost` of exactly one point. A miss can record a fitting narrative setback or a supported suffer cost, with no automatic penalty. The dedicated Pay the Price random table remains excluded.
+
+For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
+
+SF-009 uses SQLite schema v2. Existing SF-008 schema v1 files are preserved. Resume them with the SF-008 checkout, or create an SF-009 fixture at a new path. This release has no general migration or save reset operation.
