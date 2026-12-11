@@ -130,3 +130,24 @@ result = resolve_progress_roll(change.track, challenge_die_1=1, challenge_die_2=
 `mark` and `clear` apply already-authorized rank units to an immutable track. Their result reports requested marks and ticks, signed actual tick change, and unapplied ticks at either bound. Rank selection, milestone eligibility, and clearing a unit as part of Lose Momentum belong to future move handlers. Reaching 40 ticks leaves the track available for a progress roll.
 
 `resolve_progress_roll` preserves the track snapshot and ordered dice, and reports both comparisons, the outcome, and the match flag. Engine code can use `roll_progress(track)` to draw two d10s, with an injectable `dice_source(sides)` for tests. Ordinary progress rolls use the number of fully filled boxes as the sole score. Full progress moves, legacy tracks, asset exceptions, advancement, and persistence are deferred.
+
+## Core oracle RNG and fate foundations
+
+```python
+from pathlib import Path
+
+from starforged.rules.oracle import Odds, resolve_yes_no, roll_core_oracle, roll_percentile
+from starforged.rules.reference import ReferenceRepository
+
+# Choose odds before drawing.
+odds = Odds.LIKELY
+answer = resolve_yes_no(odds, roll_percentile())
+
+reference = ReferenceRepository(Path("data/datasworn"))
+action = roll_core_oracle(reference, "starforged/oracles/core/action")
+theme = roll_core_oracle(reference, "starforged/oracles/core/theme")
+```
+
+Percentile results preserve ordered tens and units digits, the value (double zero means 100), and the raw match flag. Yes/no matches expose `follow_up == "consider_twist"` as an optional prompt and leave the answer unchanged. `resolve_pick_two` uses the Likely threshold of 75 to select the caller's likely or otherwise slot. The core tables return the original row and its metadata. A core match carries no twist prompt or automatic effect. Combined prompts use independent draws.
+
+Tests can use `resolve_percentile(tens, units)` and `resolve_core_oracle(reference, table_id, roll)` for deterministic lookups or inject a `dice_source(sides)` at the engine boundary. Pay the Price remains available through `ReferenceRepository.get` as raw data. Dedicated execution of its optional random table is excluded, and contextual fate adjudication, consequence processing, and persistence remain deferred.

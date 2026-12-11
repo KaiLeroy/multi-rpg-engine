@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-006 — Standard progress tracks and progress rolls](tasks/SF-006.md). Proposed next bounded task after acceptance: core oracle RNG and fate resolution foundations, subject to central design review and official source verification.
+Current task: [SF-007 — Core oracle RNG and fate foundations](tasks/SF-007.md). Proposed next bounded task after acceptance: authoritative character and turn state with a move-resolution contract, followed by a first scripted adventure and fate slice, subject to central design review and verified dependencies.
