@@ -92,3 +92,25 @@ final = finalize_momentum_roll(pending, burn=True)
 The pending result preserves the original roll and reports the effective action die, capped and uncapped totals, outcome and burn preview. A cancelled die is observable through `action_die_cancelled`. Pass `burn=False` to decline and keep the meter. An accepted burn returns the reset meter before any subsequent gains. Callers supply the applicable impact count, including vehicle context, and handle any `unfulfilled_loss` returned by `Momentum.lose`. Changing the count clamps momentum to a reduced maximum as a state invariant. Asset effects, downstream costs and persistence remain separate.
 
 The launcher and developer sync commands share uv cache keys for the local package's source and HTML. A source edit refreshes the local wheel at the same version. An unchanged checkout keeps its cached wheel and locked dependencies.
+
+## Condition meters and standard impacts
+
+```python
+from dataclasses import replace
+
+from starforged.rules.conditions import ConditionContext, Conditions, Meter
+from starforged.rules.momentum import Momentum
+
+context = ConditionContext(Conditions(supply=2), Momentum(current=10))
+change = context.personal.sacrifice_resources(3, authorized=True)
+context = replace(context, personal=change.state)
+# Supply is 0, Unprepared is marked, and 1 point of loss remains unresolved.
+# Momentum maximum is now 9, so current momentum is clamped to 9.
+health_for_authorized_roll = context.personal.value(Meter.HEALTH)
+```
+
+`Conditions` is an immutable fixture with full meters by default. `gain` reports any blocking impact before a caller applies costs. `lose` returns the signed meter change and unapplied loss for health and spirit. Authorized supply loss uses `sacrifice_resources` and marks Unprepared when it reduces positive supply to zero. Initial excess supply loss remains unapplied. For later losses while Unprepared, `alternate_suffer_cost` identifies how much of `unapplied_loss` the caller must route to another suffer move. Neither operation resolves the cost downstream.
+
+Use `mark` and `clear` with caller-supplied authorization. Recovery must clear the blocking impact before gaining its meter. Burdens also require a stable quest reference and a matching authorized resolution to clear. Permanent effects cannot be cleared through this API. These arguments represent authorization from a future handler.
+
+A `VehicleCondition` records its own identity, authorized maximum integrity and troubles. Supply the vehicle fixtures and current occupied or piloted vehicle ID to `ConditionContext`. Replacing the personal state, vehicle fixtures or current vehicle recomputes momentum limits from the applicable standard impacts. Its count limit covers the ten named slots. Asset-specific impacts, shared supply and complete suffer, recovery and threshold moves are deferred.
