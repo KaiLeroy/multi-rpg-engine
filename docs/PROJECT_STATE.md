@@ -1,11 +1,11 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: development initialization | Next task: SF-001 repository bootstrap.
+Date: 2026-12-11 | Phase: SF-001 implemented, acceptance pending review | Next after acceptance: SF-002.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
 - Central ChatGPT design conversation is the decision forum; GitHub is the intended durable source of truth for approved specifications, code and tests. Codex performs bounded implementation tasks.
-- User reports GitHub repository created and Codex connected. Repository identity, contents and connection are not independently verified here. No implementation or remote commits verified.
+- SF-001 development is based on GitHub main at `e2d3dee` in `KaiLeroy/multi-rpg-engine`.
 
 ## Decisions
 - F1 approved: constrained AI GM (B).
@@ -25,7 +25,9 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - Candidate source JSON: `datasworn-main/datasworn/starforged/starforged.json`; SHA-256 `b42678352dbe0f547fa8b89d8978690db0efd2985594332b8334dde2614b5ce5`. Prior inspection reported v0.0.10, 56 move records and 87 asset records; verify counts/schema/IDs during import. Package license in archive distinguishes CC BY 4.0 text/data from artwork with other restrictions. Retain attribution and verify license before distribution. Datasworn is not executable rules logic.
 
 ## Current gate and blockers
-- Foundation design complete for proceeding; F2 remaining details provisional. No complete rules audit or implementation/tests performed.
-- SF-001: bootstrap minimal local app and test infrastructure. No live AI or game rules in this task. Documentation prepared locally, not yet in repository.
-- Exact repo contents and execution environment unknown until Codex inspects them. Exact Python/dependency versions delegated to bootstrap within approved stack. AI provider/model, scenario fixture, database domain schema and full rule coverage remain open.
+- SF-001 adds an installable Python 3.12 package, loopback FastAPI service, static health page, isolated SQLite smoke test and Linux/Windows GitHub Actions workflow. Acceptance is pending review.
+- On Linux with Python 3.12.14, `python3.12 -m venv .venv`, `.venv/bin/python -m pip install -c constraints.txt '.[test]'` and `.venv/bin/python -m pip check` succeeded. `.venv/bin/python -m pytest` passed all 4 tests, with one Starlette/AnyIO deprecation warning. Tests covered both HTTP routes, SQLite persistence across connection close/reopen and repeatable initialization.
+- A live Uvicorn smoke check on `127.0.0.1:8765` served the development page and returned HTTP 200 with `{"status":"ok"}` from `/health`. Executing the page script in Node with a stub DOM showed the healthy message against the live service and the failed message for simulated HTTP, payload, JSON parsing and network failures.
+- Headless Chromium could not start due to the cloud machine's Chromium sandbox configuration. Browser rendering, manual PowerShell execution and remote CI were unverified in the local validation run.
+- Rules coverage remains unimplemented. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
 - Next after accepted SF-001: SF-002 import pinned reference data, build source ID index and verify first rules subset. Provide supplied archive to implementation environment if required; do not substitute a newer snapshot silently.
