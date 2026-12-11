@@ -1,11 +1,11 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: SF-002 import pending review | Next after acceptance: SF-003.
+Date: 2026-12-11 | Phase: SF-003 implementation pending review | Proposed next task: SF-004 momentum mechanics.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
 - Central ChatGPT design conversation is the decision forum; GitHub is the intended durable source of truth for approved specifications, code and tests. Codex performs bounded implementation tasks.
-- SF-002 is based on merged SF-001 at `caf3822` in `KaiLeroy/multi-rpg-engine`.
+- SF-002 was accepted by the central design chat and merged in PR #2. SF-003 starts from merged main at `f9efec6`.
 
 ## Decisions
 - F1 approved: constrained AI GM (B).
@@ -30,6 +30,8 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - Linux validation passed all four tests on Python 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A non-editable runtime sync reused all installed packages offline and served both HTTP routes on loopback. GitHub Actions runs the four-minor matrix on Linux and Windows and checks Windows bootstrap and offline repeat startup without opening a browser.
 - Physical double-click and default-browser opening remain pending desktop validation. The scheduled latest-stable probe is configured for use from the default branch. SF-001 was accepted and merged in PR #1.
 - SF-002 indexes 833 explicit IDs, including 56 standard moves in 12 categories, 12 nested asset moves, 87 assets in 6 collections, and 262 oracle tables across 14 top-level oracle collections. Lookup is read-only. Core oracle rows use explicit input and inclusive ranges.
-- SF-002 passed all 25 tests on Linux with non-editable locked installs on CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A clean-cache fetch produced the expected schema hash, and its next run succeeded offline. The Windows and Linux CI matrix and Windows launcher smoke test exercise the review branch.
-- Official book and asset card verification is pending in the central design chat. Rules execution remains unimplemented. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
-- Next after accepted SF-002: SF-003 basic action roll resolution, after official references for that behavior are verified.
+- SF-002 passed all 25 tests on Linux with non-editable locked installs on CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2. A clean-cache fetch produced the expected schema hash, and its next run succeeded offline. The SF-002 Windows and Linux CI matrix and Windows launcher smoke test also passed.
+- SF-003 adds a deterministic, immutable result for the basic action roll and match flag, plus an engine-owned dice source. The central design chat verified printed pp. 32–34 of the December 2025 rulebook. The official PDFs were unavailable in this workspace.
+- SF-003 passed all 108 tests on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using locked non-editable installations. A reused uv cache initially held the SF-002 wheel. Adding `--reinstall-package starforged` to the locked sync rebuilt the local package before testing. The deterministic suite checks all 21,600 ordered dice cases across 36 base/add pairs.
+- The full action-roll pipeline remains pending, including momentum, asset effects, move eligibility and consequences. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
+- Proposed next bounded task after SF-003 acceptance is SF-004 momentum mechanics, subject to official source verification.
