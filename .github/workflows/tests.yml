@@ -21,8 +21,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.13.9'
-      - run: uv sync --locked --python "${{ matrix.python }}" --group test --no-build-package pydantic-core
+      - run: uv sync --locked --python "${{ matrix.python }}" --group test --no-editable --no-build-package pydantic-core
       - run: uv run --no-sync python -VV
+      - run: uv run --no-sync python scripts/fetch_reference_schema.py
       - run: uv run --no-sync pytest
 
   windows-launcher:

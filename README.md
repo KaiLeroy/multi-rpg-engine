@@ -17,13 +17,15 @@ Install uv 0.13.9 or newer using the [official docs](https://docs.astral.sh/uv/g
 
 ```sh
 uv sync --locked --no-default-groups
+uv run --no-sync python scripts/fetch_reference_schema.py
 uv run --no-sync uvicorn starforged.web:app --host 127.0.0.1 --port 8765
 ```
 
 These commands also work in PowerShell with uv on PATH. Open <http://127.0.0.1:8765/> after Uvicorn reports startup. To test on a particular supported Python version, run:
 
 ```sh
-uv sync --locked --python 3.15 --group test --no-build-package pydantic-core
+uv sync --locked --python 3.15 --group test --no-editable --no-build-package pydantic-core
+uv run --no-sync python scripts/fetch_reference_schema.py
 uv run --no-sync pytest
 ```
 
@@ -40,3 +42,21 @@ Press **Ctrl+C** in the launcher or server terminal to stop the app. If port 876
 FastAPI and Pydantic provide the typed HTTP boundary. Uvicorn runs the local ASGI app. SQLite comes from Python's standard library. pytest and HTTPX2 cover the SQLite check and in-process HTTP tests. `uv.lock` records resolved dependency versions and artifact hashes. The build backend is pinned in `pyproject.toml`. Dependency updates require an explicit lockfile change and matrix validation.
 
 The `web` module serves the API and a bundled vanilla HTML page. The `persistence` module only exercises SQLite initialization and reload with a caller-supplied scratch file. Future rules will resolve mechanics independently, world code will manage domain facts, the controller will orchestrate actions, persistence will own atomic commits, and the AI adapter will return validated proposals. See [Design](docs/DESIGN.md) for the approved boundaries.
+
+## Pinned reference data
+
+The Python reference interface loads the exact Datasworn 0.0.10 data from a local directory. The launcher and setup command automatically obtain the schema, verify its SHA-256 and cache it in the ignored `data/datasworn/datasworn.schema.json` path. They verify and reuse the cached copy on subsequent runs, including offline. The schema remains local pending the upstream MIT notice. The [provenance and licensing record](data/datasworn/PROVENANCE.md) describes both inputs.
+
+The installed Python module accepts an explicit directory, so callers outside the checkout can pass its absolute path. Both inputs are hash-checked and validated offline with the locked Draft 7 `jsonschema` validator.
+
+```python
+from pathlib import Path
+
+from starforged.rules.reference import ReferenceRepository
+
+reference = ReferenceRepository(Path("data/datasworn"))
+move = reference.get("starforged/moves/adventure/face_danger", expected_type="move")
+row = reference.oracle_row("starforged/oracles/core/action", 1)
+```
+
+The interface returns immutable reference records. Explicit roll lookup supports only Action, Theme, Descriptor and Focus. The HTTP skeleton serves the same routes independently of reference lookup.

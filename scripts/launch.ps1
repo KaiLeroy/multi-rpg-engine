@@ -68,8 +68,17 @@ try {
         throw "uv could not install the locked environment. Check network access and see $syncLog.err."
     }
 
-    $stage = 'start the local server'
+    $stage = 'prepare the pinned Datasworn schema'
     $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+    $schemaLog = Join-Path $logDir "$runId-schema.log"
+    $schema = Start-Process -FilePath $python -ArgumentList @(
+        'scripts/fetch_reference_schema.py'
+    ) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $schemaLog -RedirectStandardError "$schemaLog.err"
+    if ($schema.ExitCode -ne 0) {
+        throw "See $schemaLog.err for the schema setup error."
+    }
+
+    $stage = 'start the local server'
     $server = Start-Process -FilePath $python -ArgumentList @(
         '-m', 'uvicorn', 'starforged.web:app', '--host', '127.0.0.1', '--port', '8765'
     ) -NoNewWindow -PassThru -RedirectStandardOutput "$serverLog.stdout" -RedirectStandardError $serverLog

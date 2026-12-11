@@ -36,5 +36,6 @@ jobs:
             uv lock --python "$STABLE_PYTHON"
             git diff --stat
           fi
-          uv sync --locked --python "$STABLE_PYTHON" --group test --no-build-package pydantic-core
+          uv sync --locked --python "$STABLE_PYTHON" --group test --no-editable --no-build-package pydantic-core
+          uv run --no-sync python scripts/fetch_reference_schema.py
           uv run --no-sync pytest

@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-001 — Bootstrap](tasks/SF-001.md). Next after verified acceptance: SF-002 reference import and coverage verification.
+Current task: [SF-002 — Pinned Starforged reference data](tasks/SF-002.md). Next after acceptance: SF-003 basic action roll resolution.

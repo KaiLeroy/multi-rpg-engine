@@ -22,3 +22,6 @@ logs/
 *.sqlite3-*
 *.db-*
 *.pdf
+
+# Supplied locally until the upstream schema notice is available.
+/data/datasworn/datasworn.schema.json
