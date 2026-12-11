@@ -151,3 +151,42 @@ theme = roll_core_oracle(reference, "starforged/oracles/core/theme")
 Percentile results preserve ordered tens and units digits, the value (double zero means 100), and the raw match flag. Yes/no matches expose `follow_up == "consider_twist"` as an optional prompt and leave the answer unchanged. `resolve_pick_two` uses the Likely threshold of 75 to select the caller's likely or otherwise slot. The core tables return the original row and its metadata. A core match carries no twist prompt or automatic effect. Combined prompts use independent draws.
 
 Tests can use `resolve_percentile(tens, units)` and `resolve_core_oracle(reference, table_id, roll)` for deterministic lookups or inject a `dice_source(sides)` at the engine boundary. Pay the Price remains available through `ReferenceRepository.get` as raw data. Dedicated execution of its optional random table is excluded, and contextual fate adjudication, consequence processing, and persistence remain deferred.
+
+## Durable scripted research fixture
+
+The Python-only SF-008 slice can exercise safe observation and one investigation at a research terminal in a caller-supplied SQLite database. The prebuilt character and scene are test fixtures. The controller accepts three typed operations:
+
+- `StartAction` takes an `Observe` or `Investigate` proposal from scripted adjudication. Observation returns known facts. Gather Information rolls using stored wits and engine dice.
+- `ChooseBurn` records the player's choice when the committed roll offers a burn. Otherwise the controller advances directly to the consequence stage.
+- `ResolveConsequence` proposes fixture fact IDs that satisfy the recorded outcome. A supported discovery commits knowledge and any capped momentum gain. The supported miss records that the data moved to a sealed section and closes the terminal route. A required unsupported suffer move leaves the action pending and explicitly unsupported.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from starforged.campaign_store import CampaignStore
+from starforged.controller import GameplayController
+from starforged.turn import (
+    GATHER_INFORMATION, Investigate, ResolveConsequence, StartAction, research_fixture,
+)
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "research.sqlite3"
+    store = CampaignStore(path)
+    store.initialize(research_fixture("research-test", "test-character"))
+    dice = iter((6, 4, 5))
+    controller = GameplayController(store, dice_source=lambda sides: next(dice))
+    pending = controller.submit(StartAction(
+        operation_id="roll", expected_revision=0, action_id="research",
+        proposal=Investigate(move_id=GATHER_INFORMATION, target_fact_id="terminal"),
+    ))
+    controller = GameplayController(CampaignStore(path))
+    outcome = controller.submit(ResolveConsequence(
+        operation_id="discovery", expected_revision=pending.revision,
+        action_id=pending.action_id, fact_ids=("archive_index",),
+    ))
+```
+
+Schema v1 stores the current typed snapshot and a journal entry per accepted operation in one transaction. Use stable action and operation IDs and the current revision for new work. Replaying the same request returns its original committed view, even after later checkpoints. Conflicting IDs and stale revisions are rejected. `view()` reads the latest committed player view. `CampaignStore.load()` and `history()` are internal inspection tools and may contain hidden facts or technical proposals.
+
+The fixture supports one investigation of this terminal and subsequent observations of known facts. Contextual eligibility and narrative fit belong to adjudication. The engine validates IDs, stage and supported obligations, owns dice and mechanical effects, and returns facts for narration only after commit. Full Gather Information and Pay the Price coverage, oracle inspiration in this handler, arbitrary consequence routing, scenario canon, browser play, and general campaign persistence are outside this slice.
