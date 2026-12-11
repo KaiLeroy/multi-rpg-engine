@@ -335,11 +335,11 @@ def test_concurrent_replay_commits_one_roll(tmp_path):
 def test_load_validates_schema_and_typed_snapshot(tmp_path):
     path, store = campaign(tmp_path)
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("PRAGMA user_version = 2")
+        connection.execute("PRAGMA user_version = 99")
     with pytest.raises(ValueError, match="schema version"):
         store.load()
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("PRAGMA user_version = 1")
+        connection.execute("PRAGMA user_version = 2")
         connection.execute("UPDATE campaign SET state = ?", ('{"revision":true}',))
     with pytest.raises(ValidationError):
         store.load()

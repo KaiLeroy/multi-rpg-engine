@@ -1,4 +1,4 @@
-"""Typed state and operations for the bounded research fixture."""
+"""Typed state and operations for the bounded research and access fixture."""
 
 from typing import Annotated, Literal
 
@@ -13,16 +13,29 @@ from .rules.momentum import (
     evaluate_momentum,
     finalize_momentum_roll,
 )
+from .rules.progress import ProgressChange, ProgressTrack, Rank
 
+FACE_DANGER = "starforged/moves/adventure/face_danger"
+LOSE_MOMENTUM = "starforged/moves/suffer/lose_momentum"
+SACRIFICE_RESOURCES = "starforged/moves/suffer/sacrifice_resources"
 GATHER_INFORMATION = "starforged/moves/adventure/gather_information"
 PAY_THE_PRICE = "starforged/moves/fate/pay_the_price"
+_SUFFER_MOVES = frozenset(f"starforged/moves/suffer/{name}" for name in (
+    "lose_momentum", "endure_harm", "endure_stress", "companion_takes_a_hit",
+    "sacrifice_resources", "withstand_damage",
+))
 
 type Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_/-]+$")]
 type Stat = Annotated[int, Field(ge=0, le=5)]
 type Revision = Annotated[int, Field(ge=0)]
-type Obligation = Literal["clue", "clue_and_complication", "threat_and_price"]
-type Stage = Literal["awaiting_burn", "awaiting_consequence", "unsupported", "completed"]
-type FactRole = Literal["scene", "clue", "complication", "threat"]
+type Obligation = Literal[
+    "clue", "clue_and_complication", "threat_and_price",
+    "access", "access_and_suffer", "access_setback_and_price",
+]
+type Approach = Literal["edge", "heart", "iron", "shadow", "wits"]
+type Amount = Annotated[int, Field(ge=1)]
+type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "unsupported", "completed"]
+type FactRole = Literal["scene", "clue", "complication", "threat", "access", "access_setback"]
 
 
 class TurnRecord(BaseModel):
@@ -69,6 +82,66 @@ class Investigate(TurnRecord):
     required_modifier: Identifier | None = None
 
 
+class FaceDanger(TurnRecord):
+    kind: Literal["face_danger"] = "face_danger"
+    move_id: Literal["starforged/moves/adventure/face_danger"] = FACE_DANGER
+    target_fact_id: Identifier
+    approach: Approach
+    effect: Literal["open_access"] = "open_access"
+    risk_fact_id: Identifier
+    precaution_fact_ids: tuple[Identifier, ...] = ()
+    required_modifier: Identifier | None = None
+
+
+def _suffer_id(value: str) -> bool:
+    return value in _SUFFER_MOVES
+
+
+class SufferCost(TurnRecord):
+    move_id: Identifier
+    amount: Amount
+    alternate_move_id: Identifier | None = None
+    progress_track_id: Identifier | None = None
+
+    @model_validator(mode="after")
+    def check_route(self) -> "SufferCost":
+        if not _suffer_id(self.move_id):
+            raise ValueError("A mechanical cost must identify a suffer move")
+        if self.move_id != LOSE_MOMENTUM and (
+            self.alternate_move_id is not None or self.progress_track_id is not None
+        ):
+            raise ValueError("Only Lose Momentum has supported continuation proposals")
+        if self.alternate_move_id is not None and (
+            not _suffer_id(self.alternate_move_id) or self.alternate_move_id == self.move_id
+        ):
+            raise ValueError("Alternate cost must use a different suffer move")
+        return self
+
+
+class CostStep(TurnRecord):
+    step_id: Identifier
+    source_id: Identifier
+    move_id: Identifier
+    requested: Amount
+    applied: Annotated[int, Field(ge=0)]
+    marked_unprepared: bool = False
+
+    @model_validator(mode="after")
+    def check_payment(self) -> "CostStep":
+        if self.applied > self.requested:
+            raise ValueError("Applied cost exceeds the requested cost")
+        return self
+
+    @property
+    def remainder(self) -> int:
+        return self.requested - self.applied
+
+
+class CostOption(TurnRecord):
+    kind: Literal["alternate", "progress"]
+    target_id: Identifier
+
+
 class Operation(TurnRecord):
     operation_id: Identifier
     expected_revision: Revision
@@ -77,7 +150,7 @@ class Operation(TurnRecord):
 
 class StartAction(Operation):
     kind: Literal["start"] = "start"
-    proposal: Annotated[Observe | Investigate, Field(discriminator="kind")]
+    proposal: Annotated[Observe | Investigate | FaceDanger, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -90,24 +163,40 @@ class ResolveConsequence(Operation):
     fact_ids: tuple[Identifier, ...]
     price: Literal["none", "narrative", "suffer"] = "none"
     required_suffer_move: Identifier | None = None
+    obligation: Obligation | None = None
+    target_fact_id: Identifier | None = None
+    effect: Literal["open_access", "obstruct_access"] | None = None
+    cost: SufferCost | None = None
 
     @model_validator(mode="after")
     def check_suffer_move(self) -> "ResolveConsequence":
         move = self.required_suffer_move
         if self.price == "suffer":
-            if not move or not move.startswith("starforged/moves/suffer/") or move.endswith("/"):
+            if (move is None) == (self.cost is None) or (move is not None and not _suffer_id(move)):
                 raise ValueError("A suffer price must identify its required suffer move")
-        elif move is not None:
+        elif move is not None or self.cost is not None:
             raise ValueError("Only a suffer price can identify a required suffer move")
         return self
 
 
+class ContinueCost(Operation):
+    kind: Literal["continue_cost"] = "continue_cost"
+    step_id: Identifier
+    option: CostOption
+
+
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost, Field(discriminator="kind")
 ]
 
 
-def obligation_for(result: FinalizedMomentumRoll) -> Obligation:
+def obligation_for(result: FinalizedMomentumRoll, move_id: str = GATHER_INFORMATION) -> Obligation:
+    if move_id == FACE_DANGER:
+        if result.outcome == "strong_hit":
+            return "access"
+        if result.outcome == "weak_hit":
+            return "access_and_suffer"
+        return "access_setback_and_price"
     if result.outcome == "strong_hit":
         return "clue"
     if result.outcome == "weak_hit":
@@ -117,13 +206,23 @@ def obligation_for(result: FinalizedMomentumRoll) -> Obligation:
 
 class Investigation(TurnRecord):
     action_id: Identifier
-    move_id: Literal["starforged/moves/adventure/gather_information"] = GATHER_INFORMATION
+    move_id: Literal[
+        "starforged/moves/adventure/gather_information", "starforged/moves/adventure/face_danger"
+    ] = GATHER_INFORMATION
+    approach: FaceDanger | None = None
     stage: Stage
     roll: MomentumRoll
     burn_choice: bool | None = None
     final: FinalizedMomentumRoll | None = None
     obligation: Obligation | None = None
     required_suffer_move: Identifier | None = None
+
+    costs: tuple[CostStep, ...] = ()
+    cost_momentum: Momentum | None = None
+    legal_cost_options: tuple[CostOption, ...] = ()
+    selected_cost_option: CostOption | None = None
+    progress_payment: ProgressChange | None = None
+    unsupported_reason: str | None = None
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "Investigation":
@@ -138,8 +237,18 @@ class Investigation(TurnRecord):
         )
         if original.adds != 0 or self.roll != evaluate_momentum(basic, self.roll.momentum):
             raise ValueError("Stored roll does not match the original dice and inputs")
-        if (self.stage == "unsupported") != (self.required_suffer_move is not None):
-            raise ValueError("Unsupported checkpoint requires a deferred suffer move")
+        if (self.move_id == FACE_DANGER) != (self.approach is not None):
+            raise ValueError("Face Danger requires its recorded approach")
+        if (self.stage == "unsupported") != bool(self.required_suffer_move or self.unsupported_reason):
+            raise ValueError("Unsupported checkpoint requires a deferred cost or reason")
+        if bool(self.costs) != (self.cost_momentum is not None):
+            raise ValueError("Applied costs require a momentum checkpoint")
+        if (self.stage == "awaiting_cost") != bool(self.legal_cost_options):
+            raise ValueError("Pending cost choices must be recorded")
+        if self.stage == "awaiting_cost" and (
+            len(self.costs) != 1 or not self.costs[-1].remainder
+        ):
+            raise ValueError("Cost choices require one unpaid initial cost")
         eligible = self.roll.burn_preview is not None
         if self.stage == "awaiting_burn":
             if not eligible or any(item is not None for item in (self.burn_choice, self.final, self.obligation)):
@@ -150,10 +259,16 @@ class Investigation(TurnRecord):
             final = finalize_momentum_roll(self.roll, burn=self.burn_choice is True)
             if self.final != final:
                 raise ValueError("Stored final outcome does not match the recorded choice")
-            expected = None if self.stage == "completed" else obligation_for(final)
+            expected = None if self.stage == "completed" else obligation_for(final, self.move_id)
             if self.obligation != expected:
                 raise ValueError("Invalid consequence obligation")
         return self
+
+    @property
+    def outstanding_cost(self) -> CostStep | None:
+        if self.stage in {"awaiting_cost", "unsupported"} and self.costs:
+            return self.costs[-1]
+        return None
 
     @property
     def legal_burn_choices(self) -> tuple[bool, ...]:
@@ -161,9 +276,14 @@ class Investigation(TurnRecord):
 
     @property
     def required_fate_move(self) -> str | None:
-        if self.obligation == "threat_and_price":
+        if self.obligation in {"threat_and_price", "access_setback_and_price"}:
             return PAY_THE_PRICE
         return None
+
+
+class ActiveTrack(TurnRecord):
+    track_id: Identifier
+    track: ProgressTrack
 
 
 class CampaignState(TurnRecord):
@@ -174,6 +294,8 @@ class CampaignState(TurnRecord):
     known_fact_ids: tuple[Identifier, ...]
     research_access: Literal["terminal", "sealed_section"] = "terminal"
     pending: Investigation | None = None
+    hatch_access: Literal["jammed", "open", "obstructed"] | None = None
+    active_track: ActiveTrack | None = None
 
     @model_validator(mode="after")
     def check_state(self) -> "CampaignState":
@@ -184,9 +306,12 @@ class CampaignState(TurnRecord):
         if self.pending is not None:
             if self.pending.stage == "completed":
                 raise ValueError("A completed investigation cannot be pending")
-            if self.pending.roll.original.base_value != self.character.wits:
-                raise ValueError("Pending roll must use the character's wits")
-            expected = self.pending.final.momentum if self.pending.final else self.pending.roll.momentum
+            stat = self.pending.approach.approach if self.pending.approach else "wits"
+            if self.pending.roll.original.base_value != getattr(self.character, stat):
+                raise ValueError("Pending roll must use the character's stored stat")
+            expected = self.pending.cost_momentum or (
+                self.pending.final.momentum if self.pending.final else self.pending.roll.momentum
+            )
             if self.character.momentum != expected:
                 raise ValueError("Character momentum does not match its pending investigation")
         return self
@@ -200,6 +325,9 @@ class TurnView(TurnRecord):
     research_access: Literal["terminal", "sealed_section"]
     facts: tuple[VisibleFact, ...] = ()
     investigation: Investigation | None = None
+    hatch_access: Literal["jammed", "open", "obstructed"] | None = None
+    supply: int | None = None
+    active_track: ActiveTrack | None = None
 
 
 class TurnEvent(TurnRecord):
@@ -208,8 +336,15 @@ class TurnEvent(TurnRecord):
     view: TurnView
 
 
-def research_fixture(campaign_id: str, character_id: str) -> CampaignState:
+def research_fixture(campaign_id: str, character_id: str, *, with_access: bool = False) -> CampaignState:
     """Test-only scene and character, independent of the final scenario canon."""
+    access_facts = (
+        Fact(fact_id="service_hatch", role="scene", text="The service hatch is partially jammed."),
+        Fact(fact_id="hatch_risk", role="scene", text="Forcing the hatch risks binding its guide rail or wasting repair supplies."),
+        Fact(fact_id="safety_tether", role="scene", text="The anchored safety tether keeps you clear of the drop beside the hatch."),
+        Fact(fact_id="hatch_open", role="access", text="The hatch opens a route into the sealed section."),
+        Fact(fact_id="hatch_obstructed", role="access_setback", text="The guide rail binds and the hatch seals shut. This route is blocked."),
+    ) if with_access else ()
     return CampaignState(
         campaign_id=campaign_id,
         character=Character(
@@ -221,6 +356,10 @@ def research_fixture(campaign_id: str, character_id: str) -> CampaignState:
             Fact(fact_id="archive_index", role="clue", text="The archive index identifies cabinet R4 as the point of access."),
             Fact(fact_id="purge_warning", role="complication", text="The archive is scheduled to purge before the next shift."),
             Fact(fact_id="sealed_transfer", role="threat", text="The terminal records a transfer of the required data to a sealed section. The terminal route can no longer recover it."),
+            *access_facts,
         ),
-        known_fact_ids=("terminal",),
+        known_fact_ids=("terminal", *(fact.fact_id for fact in access_facts if fact.role == "scene")),
+        hatch_access="jammed" if with_access else None,
+        active_track=ActiveTrack(track_id="research_vow", track=ProgressTrack(Rank.FORMIDABLE, 8))
+        if with_access else None,
     )
