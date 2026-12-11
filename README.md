@@ -1,37 +1,42 @@
 # multi-rpg-engine
 
-An engine to play multiple RPGs with AI as a game master. The current Starforged development skeleton serves a local health page and exercises SQLite in tests. Setup requires Python 3.12 with `venv` and `pip`. The initial dependency install uses PyPI. Running the app and tests requires no API credentials or external services.
+An engine to play multiple RPGs with AI as a game master. The Starforged development skeleton serves a local health page and exercises SQLite in tests. Running it needs no API credentials.
 
-## Unix shell
+## Windows quick start
 
-From the repository root:
+1. Clone or extract the complete repository to a folder you can write to.
+2. Double-click **Launch.bat**. Keep the launcher window open while using the app.
+
+The first launch needs internet access. The launcher reuses uv 0.13.9 or newer if available. Otherwise it downloads the versioned installer from Astral's official GitHub release, verifies its SHA-256 checksum and installs uv under your user profile without changing PATH. uv finds a compatible CPython or downloads a managed copy, creates `.venv` and installs the locked runtime dependencies. This requires no administrator privileges, manual Python install or pip commands on a standard Windows setup. The launcher uses a process-scoped PowerShell execution policy and respects restrictions enforced by your organization.
+
+Once the backend is healthy, the launcher opens <http://127.0.0.1:8765/> in your default browser. Subsequent launches reuse the environment and cache. Launching does not fetch application code, regenerate the lockfile or upgrade locked dependencies. The launcher writes only its environment, tools, cache and diagnostic logs. Keep saves and settings outside `.venv`, which uv manages.
+
+## Unix shell and development
+
+Install uv 0.13.9 or newer using the [official docs](https://docs.astral.sh/uv/getting-started/installation/), then run from the repository root:
 
 ```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -c constraints.txt '.[test]'
-.venv/bin/python -m pytest
-.venv/bin/python -m uvicorn starforged.web:app --host 127.0.0.1 --port 8765
+uv sync --locked --no-default-groups
+uv run --no-sync uvicorn starforged.web:app --host 127.0.0.1 --port 8765
 ```
 
-## Windows PowerShell
+These commands also work in PowerShell with uv on PATH. Open <http://127.0.0.1:8765/> after Uvicorn reports startup. To test on a particular supported Python version, run:
 
-From the repository root. Virtual environment activation is optional.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -c constraints.txt ".[test]"
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m uvicorn starforged.web:app --host 127.0.0.1 --port 8765
+```sh
+uv sync --locked --python 3.15 --group test --no-build-package pydantic-core
+uv run --no-sync pytest
 ```
 
-## Verify and stop
+CPython 3.12, 3.13, 3.14 and 3.15 are included in the Linux and Windows test matrix. A separate monthly and manually triggered workflow probes the latest stable Python. A passing probe for a new minor is evidence for a follow-up review of the supported range and committed lock.
 
-Open <http://127.0.0.1:8765/>. The page says **Starforged development skeleton** and should report **Backend is healthy.** <http://127.0.0.1:8765/health> returns HTTP 200 with `{"status":"ok"}`. This checks the HTTP service. The SQLite check runs separately in pytest using temporary files.
+## Verify, stop and troubleshoot
 
-Press **Ctrl+C** in the server terminal to stop it. If the port is occupied, stop the process you started or choose another port and update the browser URL. If a module is missing, rerun installation with the same virtual environment interpreter you use for launch. If the page reports a failed health check, confirm the server is running and open `/health` directly to diagnose the response.
+The page says **Starforged development skeleton** and should report **Backend is healthy.** The [health endpoint](http://127.0.0.1:8765/health) returns HTTP 200 with `{"status":"ok"}`. SQLite verification runs separately in pytest using temporary files.
+
+Press **Ctrl+C** in the launcher or server terminal to stop the app. If port 8765 is occupied, stop the other instance if you started it. On Windows, open `%LOCALAPPDATA%\Starforged\logs` to find the matching launch, setup, sync and server logs by run ID. If the first setup fails, check access to GitHub and PyPI and confirm the checkout folder is writable. If the browser fails to open after a healthy launch, open the local URL manually. Run `Launch.bat --check` from a terminal to verify setup and backend health without opening a browser or leaving a server running.
 
 ## Stack and boundaries
 
-Python 3.12 is the supported minor release. FastAPI 0.128.0 and Pydantic 2.12.5 keep the HTTP boundary typed. Uvicorn 0.40.0 runs the ASGI app on loopback. SQLite comes from Python’s standard library. pytest 9.0.2 and HTTPX 0.28.1 cover the SQLite check and in-process HTTP tests. `pyproject.toml` pins the direct dependencies and build backend, and `constraints.txt` pins transitive versions for the documented install. After editing source, rerun the install command and restart the server to pick up changes.
+FastAPI and Pydantic provide the typed HTTP boundary. Uvicorn runs the local ASGI app. SQLite comes from Python's standard library. pytest and HTTPX2 cover the SQLite check and in-process HTTP tests. `uv.lock` records resolved dependency versions and artifact hashes. The build backend is pinned in `pyproject.toml`. Dependency updates require an explicit lockfile change and matrix validation.
 
 The `web` module serves the API and a bundled vanilla HTML page. The `persistence` module only exercises SQLite initialization and reload with a caller-supplied scratch file. Future rules will resolve mechanics independently, world code will manage domain facts, the controller will orchestrate actions, persistence will own atomic commits, and the AI adapter will return validated proposals. See [Design](docs/DESIGN.md) for the approved boundaries.

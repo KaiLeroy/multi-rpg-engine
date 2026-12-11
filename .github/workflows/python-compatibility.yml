@@ -1,0 +1,40 @@
+name: Latest stable Python compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 8 1 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        id: stable
+        with:
+          python-version: '3.x'
+          check-latest: true
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.9'
+      - name: Probe a new minor in the runner checkout
+        shell: bash
+        env:
+          STABLE_PYTHON: ${{ steps.stable.outputs.python-path }}
+        run: |
+          "$STABLE_PYTHON" -VV
+          if "$STABLE_PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] < (3, 16))'; then
+            "$STABLE_PYTHON" -c 'from pathlib import Path; p = Path("pyproject.toml"); p.write_text(p.read_text().replace(">=3.12,<3.16", ">=3.12"), encoding="utf-8")'
+            uv lock --python "$STABLE_PYTHON"
+            git diff --stat
+          fi
+          uv sync --locked --python "$STABLE_PYTHON" --group test --no-build-package pydantic-core
+          uv run --no-sync pytest

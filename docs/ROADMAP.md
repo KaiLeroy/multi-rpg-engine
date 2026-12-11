@@ -3,7 +3,7 @@
 Implement one bounded task at a time. Each milestone is a gate, not a claim of completion.
 
 ## Roadmap and acceptance gates
-0. Charter and setup: scope and technical stack approved; repository created and Codex connected per user report. Bootstrap docs, local web/API, test database and baseline tests. Gate: clean clone runs baseline tests, local health UI works, test database reloads without credentials.
+0. Charter and setup: scope and technical stack approved; repository created and Codex connected per user report. Bootstrap docs, local web/API, test database and baseline tests. Gate: clean checkout launches with the Windows bootstrap or documented Unix uv commands, the Linux and Windows Python 3.12–3.15 matrix passes, the local health UI works, and the test database reloads without credentials.
 1. Reference import: pin Datasworn, validate schema, index IDs, establish rule coverage matrix and official-rule reconciliation process. Gate: sample lookups and oracle table boundary tests pass.
 2. Rules kernel: implement action/progress/oracle/no-roll handling, momentum, impacts, meters, progress and relevant effects. Gate: deterministic tests for ties, caps, negative momentum, burns, matches, progress and pending decisions.
 3. Persistence and controller: character, entities, locations, facts, vows, progress, events, legal actions, pending state; atomic commits and save/load. Gate: interrupted and resumed turns preserve exact rolls and state.
