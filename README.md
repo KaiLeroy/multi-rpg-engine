@@ -1,2 +1,42 @@
 # multi-rpg-engine
-An engine to play multiple RPGs with AI as a game master
+
+An engine to play multiple RPGs with AI as a game master. The Starforged development skeleton serves a local health page and exercises SQLite in tests. Running it needs no API credentials.
+
+## Windows quick start
+
+1. Clone or extract the complete repository to a folder you can write to.
+2. Double-click **Launch.bat**. Keep the launcher window open while using the app.
+
+The first launch needs internet access. The launcher reuses uv 0.13.9 or newer if available. Otherwise it downloads the versioned installer from Astral's official GitHub release, verifies its SHA-256 checksum and installs uv under your user profile without changing PATH. uv finds a compatible CPython or downloads a managed copy, creates `.venv` and installs the locked runtime dependencies. This requires no administrator privileges, manual Python install or pip commands on a standard Windows setup. The launcher uses a process-scoped PowerShell execution policy and respects restrictions enforced by your organization.
+
+Once the backend is healthy, the launcher opens <http://127.0.0.1:8765/> in your default browser. Subsequent launches reuse the environment and cache. Launching does not fetch application code, regenerate the lockfile or upgrade locked dependencies. The launcher writes only its environment, tools, cache and diagnostic logs. Keep saves and settings outside `.venv`, which uv manages.
+
+## Unix shell and development
+
+Install uv 0.13.9 or newer using the [official docs](https://docs.astral.sh/uv/getting-started/installation/), then run from the repository root:
+
+```sh
+uv sync --locked --no-default-groups
+uv run --no-sync uvicorn starforged.web:app --host 127.0.0.1 --port 8765
+```
+
+These commands also work in PowerShell with uv on PATH. Open <http://127.0.0.1:8765/> after Uvicorn reports startup. To test on a particular supported Python version, run:
+
+```sh
+uv sync --locked --python 3.15 --group test --no-build-package pydantic-core
+uv run --no-sync pytest
+```
+
+CPython 3.12, 3.13, 3.14 and 3.15 are included in the Linux and Windows test matrix. A separate monthly and manually triggered workflow probes the latest stable Python. A passing probe for a new minor is evidence for a follow-up review of the supported range and committed lock.
+
+## Verify, stop and troubleshoot
+
+The page says **Starforged development skeleton** and should report **Backend is healthy.** The [health endpoint](http://127.0.0.1:8765/health) returns HTTP 200 with `{"status":"ok"}`. SQLite verification runs separately in pytest using temporary files.
+
+Press **Ctrl+C** in the launcher or server terminal to stop the app. If port 8765 is occupied, stop the other instance if you started it. On Windows, open `%LOCALAPPDATA%\Starforged\logs` to find the matching launch, setup, sync and server logs by run ID. If the first setup fails, check access to GitHub and PyPI and confirm the checkout folder is writable. If the browser fails to open after a healthy launch, open the local URL manually. Run `Launch.bat --check` from a terminal to verify setup and backend health without opening a browser or leaving a server running.
+
+## Stack and boundaries
+
+FastAPI and Pydantic provide the typed HTTP boundary. Uvicorn runs the local ASGI app. SQLite comes from Python's standard library. pytest and HTTPX2 cover the SQLite check and in-process HTTP tests. `uv.lock` records resolved dependency versions and artifact hashes. The build backend is pinned in `pyproject.toml`. Dependency updates require an explicit lockfile change and matrix validation.
+
+The `web` module serves the API and a bundled vanilla HTML page. The `persistence` module only exercises SQLite initialization and reload with a caller-supplied scratch file. Future rules will resolve mechanics independently, world code will manage domain facts, the controller will orchestrate actions, persistence will own atomic commits, and the AI adapter will return validated proposals. See [Design](docs/DESIGN.md) for the approved boundaries.

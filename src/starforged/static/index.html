@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Starforged development skeleton</title>
+</head>
+<body>
+  <main>
+    <h1>Starforged development skeleton</h1>
+    <p id="health" role="status">Backend health has not been checked.</p>
+  </main>
+  <script>
+    async function checkHealth() {
+      const indicator = document.getElementById("health");
+      indicator.textContent = "Checking backend health…";
+      try {
+        const response = await fetch("/health", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) {
+          throw new Error("Health endpoint returned an HTTP error");
+        }
+        const data = await response.json();
+        if (data?.status !== "ok") {
+          throw new Error("Unexpected health response");
+        }
+        indicator.textContent = "Backend is healthy.";
+      } catch {
+        indicator.textContent = "Backend health check failed.";
+      }
+    }
+
+    checkHealth();
+  </script>
+</body>
+</html>
