@@ -1,11 +1,11 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: SF-005 implementation pending review | Proposed next task: SF-006 progress tracks and rolls.
+Date: 2026-12-11 | Phase: SF-006 implementation pending review | Proposed next task: core oracle RNG and fate foundations.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
 - Central ChatGPT design conversation is the decision forum; GitHub is the intended durable source of truth for approved specifications, code and tests. Codex performs bounded implementation tasks.
-- SF-002 was accepted by the central design chat and merged in PR #2. SF-003 merged in PR #3 at `c80d902` and was independently reviewed and retrospectively accepted by the central design chat. No revert is required. SF-004 was accepted by the central design chat and merged in PR #4 at `3c55d16`.
+- SF-002 was accepted by the central design chat and merged in PR #2. SF-003 merged in PR #3 at `c80d902` and was independently reviewed and retrospectively accepted by the central design chat. No revert is required. SF-004 was accepted by the central design chat and merged in PR #4 at `3c55d16`. The central design chat accepted SF-005 and independently confirmed [CI run 48866783246](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48866783246). SF-005 merged in PR #5 at `f47fe53`.
 
 ## Decisions
 - F1 approved: constrained AI GM (B).
@@ -37,5 +37,7 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-004 passed 194 tests each on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using `uv sync --locked --group test --no-editable` and offline pytest. A clean merged-main export reproduced the stale wheel on a source-only addition. With source-aware uv cache keys, locked offline sync rebuilt the local wheel for the new module and its subsequent edit, then reused it on unchanged sync. The lockfile and launcher commands are unchanged. [SF-004 CI run 48864967687](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48864967687) passed the matrix, source-cache regression and Windows launcher checks.
 - SF-005 adds immutable health, spirit and supply meters, explicit authorized personal and vehicle impact changes, and momentum limits derived from applicable impacts. The central design chat verified printed pp. 47–53 and relevant loss text on pp. 200–205. The official PDF was unavailable in this workspace. SF-005 follows p. 51 for Battered recovery while preserving the pinned Datasworn record.
 - SF-005 passed all 227 tests on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after a locked non-editable sync with `uv sync --locked --group test --no-editable` and offline pytest. No dependency, launcher, CI or source-cache setting changes were needed.
+- SF-006 adds immutable standard progress tracks, whole-unit mark and removal arithmetic, and ordinary two-d10 progress rolls. The [rules coverage](RULES_COVERAGE.md) records the central design chat’s source verification. Full progress moves, Lose Momentum cost routing, legacy and advancement, asset exceptions, and persistence remain pending.
+- SF-006 passed all 459 tests on Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after `uv sync --locked --group test --no-editable` and offline pytest. The deterministic suite checks 20,500 cases across every tick total, ordered challenge pair and rank. The launcher, dependencies, source cache and CI configuration are unchanged.
 - Full suffer, recovery and threshold moves, asset-specific impacts, shared supply, move eligibility, consequences and durable choice persistence remain pending. F2 details remain provisional. AI provider/model, scenario fixture and campaign database schema remain open.
-- Proposed next bounded task after SF-005 acceptance is SF-006 progress tracks and rolls, subject to official source verification.
+- Proposed next bounded task after SF-006 acceptance is core oracle RNG and fate resolution foundations. Integrated character and turn state and the first executable moves would follow, subject to central design review and verified dependencies.

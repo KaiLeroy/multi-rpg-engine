@@ -114,3 +114,19 @@ health_for_authorized_roll = context.personal.value(Meter.HEALTH)
 Use `mark` and `clear` with caller-supplied authorization. Recovery must clear the blocking impact before gaining its meter. Burdens also require a stable quest reference and a matching authorized resolution to clear. Permanent effects cannot be cleared through this API. These arguments represent authorization from a future handler.
 
 A `VehicleCondition` records its own identity, authorized maximum integrity and troubles. Supply the vehicle fixtures and current occupied or piloted vehicle ID to `ConditionContext`. Replacing the personal state, vehicle fixtures or current vehicle recomputes momentum limits from the applicable standard impacts. Its count limit covers the ten named slots. Asset-specific impacts, shared supply and complete suffer, recovery and threshold moves are deferred.
+
+## Standard progress tracks and rolls
+
+```python
+from starforged.rules.progress import ProgressTrack, Rank, resolve_progress_roll
+
+track = ProgressTrack(Rank.EXTREME)
+change = track.mark(3)
+result = resolve_progress_roll(change.track, challenge_die_1=1, challenge_die_2=2)
+# Six ticks fill one box and leave two partial ticks. The score of one ties the
+# first die and loses to the second, so this is a miss.
+```
+
+`mark` and `clear` apply already-authorized rank units to an immutable track. Their result reports requested marks and ticks, signed actual tick change, and unapplied ticks at either bound. Rank selection, milestone eligibility, and clearing a unit as part of Lose Momentum belong to future move handlers. Reaching 40 ticks leaves the track available for a progress roll.
+
+`resolve_progress_roll` preserves the track snapshot and ordered dice, and reports both comparisons, the outcome, and the match flag. Engine code can use `roll_progress(track)` to draw two d10s, with an injectable `dice_source(sides)` for tests. Ordinary progress rolls use the number of fully filled boxes as the sole score. Full progress moves, legacy tracks, asset exceptions, advancement, and persistence are deferred.

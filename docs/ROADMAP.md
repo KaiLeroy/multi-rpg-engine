@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-005 — Condition meters and standard impacts](tasks/SF-005.md). Proposed next bounded task after acceptance: SF-006 progress tracks and rolls, subject to official source verification.
+Current task: [SF-006 — Standard progress tracks and progress rolls](tasks/SF-006.md). Proposed next bounded task after acceptance: core oracle RNG and fate resolution foundations, subject to central design review and official source verification.
