@@ -32,6 +32,15 @@ def _validate_integer(
         raise ValueError(f"{name} must be at least {minimum}")
 
 
+def _compare_challenges(
+    score: int, challenge_dice: tuple[int, int]
+) -> tuple[tuple[bool, bool], ActionOutcome]:
+    first, second = challenge_dice
+    beaten = (score > first, score > second)
+    outcomes: tuple[ActionOutcome, ...] = ("miss", "weak_hit", "strong_hit")
+    return beaten, outcomes[sum(beaten)]
+
+
 def resolve_action_roll(
     *,
     action_die: int,
@@ -49,18 +58,18 @@ def resolve_action_roll(
 
     uncapped_total = action_die + base_value + adds
     action_score = min(uncapped_total, 10)
-    beaten = (action_score > challenge_die_1, action_score > challenge_die_2)
-    outcomes: tuple[ActionOutcome, ...] = ("miss", "weak_hit", "strong_hit")
+    challenge_dice = (challenge_die_1, challenge_die_2)
+    beaten, outcome = _compare_challenges(action_score, challenge_dice)
 
     return ActionRollResult(
         action_die=action_die,
-        challenge_dice=(challenge_die_1, challenge_die_2),
+        challenge_dice=challenge_dice,
         base_value=base_value,
         adds=adds,
         uncapped_total=uncapped_total,
         action_score=action_score,
         challenges_beaten=beaten,
-        outcome=outcomes[sum(beaten)],
+        outcome=outcome,
         match=challenge_die_1 == challenge_die_2,
     )
 

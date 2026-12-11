@@ -25,6 +25,18 @@ jobs:
       - run: uv run --no-sync python -VV
       - run: uv run --no-sync python scripts/fetch_reference_schema.py
       - run: uv run --no-sync pytest
+      - name: Rebuild the local wheel after a source-only change
+        if: matrix.python == '3.12'
+        shell: bash
+        run: |
+          probe=src/starforged/_wheel_cache_probe.py
+          trap 'rm -f "$probe"' EXIT
+          printf 'VALUE = 1\n' > "$probe"
+          uv sync --offline --locked --group test --no-editable
+          uv run --no-sync python -I -c 'from starforged._wheel_cache_probe import VALUE; assert VALUE == 1'
+          printf 'VALUE = 200\n' > "$probe"
+          uv sync --offline --locked --group test --no-editable
+          uv run --no-sync python -I -c 'from starforged._wheel_cache_probe import VALUE; assert VALUE == 200'
 
   windows-launcher:
     runs-on: windows-latest
