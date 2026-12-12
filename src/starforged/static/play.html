@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Silent Station · Starforged</title>
+<style>
+:root{color-scheme:dark;--bg:#111619;--surface:#1b2227;--line:#344149;--muted:#a9b9bf;--ink:#eff5f2;--accent:#a8d5b5}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1220px;margin:auto;padding:34px clamp(16px,4vw,54px) 64px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line);padding-bottom:18px}
+header p{margin:0;color:var(--muted)}h1{font:clamp(2.2rem,6vw,4.15rem)/1 Georgia,serif;font-weight:normal;margin:.15em 0}
+h2{font-size:1.08rem;margin:0 0 10px}h3{font-size:.94rem;margin:18px 0 5px}p{margin:0 0 9px}
+a{color:var(--accent)}input,textarea,button{color:inherit;font:inherit;border-radius:7px;border:1px solid var(--line)}
+input,textarea{background:#111619;padding:9px 11px}button{background:#26343a;padding:8px 13px;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}button.primary{background:var(--accent);color:#172820;border-color:transparent;font-weight:650}
+button:hover:not(:disabled){border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+form{margin:0}#open-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:20px 0 9px}
+#play{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:22px;margin-top:18px}
+#play[hidden]{display:none}section,aside{background:var(--surface);padding:18px;border:1px solid var(--line);border-radius:10px}
+#status{min-height:24px;color:var(--muted);margin:8px 0}.error{color:#ffc4ab!important}
+#journal{max-height:42vh;min-height:140px;overflow:auto;padding-right:9px}
+.entry{padding:12px 0;border-bottom:1px solid var(--line)}.entry p:last-child{margin:0}
+.intent{color:var(--accent);font-weight:600;white-space:pre-wrap}
+textarea{width:100%;display:block;resize:vertical;min-height:88px;margin:6px 0 10px}
+#intent-form{margin-top:16px}#choices,#retry-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#meters{display:grid;grid-template-columns:1fr 1fr;gap:7px;font-variant-numeric:tabular-nums}
+small,.muted,summary{color:var(--muted)}summary{cursor:pointer}pre{overflow:auto;max-height:25vh;font-size:.8rem}
+ul{padding-left:18px;margin:5px 0}li{margin:4px 0}aside p{font-size:.9rem}.place{font-weight:650;color:var(--accent)}
+@media(max-width:830px){#play{grid-template-columns:1fr}header{display:block}#provider{margin-top:12px}#journal{max-height:38vh}}
+</style>
+</head>
+<body><main>
+<header><div><p>Starforged</p><h1>The Silent Station</h1></div><p id="provider">Checking mode…</p></header>
+<form id="open-form"><label for="campaign">Campaign</label><input id="campaign" required pattern="[a-z0-9][a-z0-9-]{0,47}" maxlength="48" value="silent-station" aria-describedby="campaign-help"><button class="primary">Start or resume</button><small id="campaign-help">A new name creates a separate save.</small></form>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="play" hidden>
+<section aria-labelledby="journal-heading">
+<h2 id="journal-heading">Journal</h2>
+<div id="journal" aria-live="polite"></div>
+<div id="retry-controls"></div>
+<div id="choices" aria-label="Pending decisions"></div>
+<form id="intent-form">
+<label for="intent">What do you do?</label>
+<textarea id="intent" maxlength="500" required placeholder="Look around, speak, or describe what you try."></textarea>
+<button class="primary">Send</button>
+</form>
+</section>
+<aside aria-label="Campaign state">
+<h2 id="location">Location</h2>
+<div id="meters"></div>
+<h3>Vows</h3><ul id="vows"></ul>
+<h3>Gear and assets</h3><ul id="gear"></ul>
+<h3>Observations</h3><ul id="observations"></ul>
+<details><summary>Roll and checkpoint details</summary><pre id="debug"></pre></details>
+</aside>
+</div></main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let campaign, current, busy=false, ready=false;
+const label = (value) => value.replaceAll("_"," ");
+function node(tag,text){const e=document.createElement(tag); e.textContent=text; return e}
+function button(text,call){const e=node("button",text);e.type="button";e.disabled=busy;e.addEventListener("click",call);return e}
+function status(text,error=false){$("status").textContent=text;$("status").classList.toggle("error",error)}
+async function api(path,body){
+  const opts={cache:"no-store"};
+  if(body!==undefined){opts.method="POST";opts.headers={"Content-Type":"application/json"};opts.body=JSON.stringify(body)}
+  const res=await fetch(path,opts);const data=await res.json();
+  if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"The request could not be accepted.");
+  return data;
+}
+const path=()=>"/api/play/"+encodeURIComponent(campaign);
+function confirmSave(){try{localStorage.setItem("starforged.campaign",campaign)}catch{}}
+function items(container,values,empty){$(container).replaceChildren(...(values.length?values:[empty]).map(v=>node("li",v)))}
+function render(){
+  if(!current)return;
+  $("play").hidden=false;const {view,journal,active_input}=current, world=view.world;
+  const names=new Map(world.observations.map(e=>[e.entity_id,e.name]));
+  $("location").textContent=names.get(world.location_id)||label(world.location_id);
+  $("meters").replaceChildren(...["health","spirit","supply","momentum"].map(k=>node("div",label(k)+" "+(view.character[k]??"—"))));
+  items("vows",view.vows.map(v=>v.promise+" · "+label(v.status)+" · "+v.ticks+"/40 ticks"),"No vow yet");
+  items("gear",[...world.owned.map(id=>names.get(id)||label(id)),...view.character.assets.map(a=>label(a.asset_id.split("/").at(-1))+" · starting ability"),...view.character.impacts.map(label)],"Nothing recorded");
+  items("observations",world.observations.slice(-12).filter(e=>e.kind!=="location").map(e=>e.name+" · "+e.description),"Look around to observe the station");
+  const entries=journal.map(entry=>{
+    const card=node("article","");card.className="entry";
+    const intent=node("p",entry.text);intent.className="intent";card.append(intent);
+    card.append(node("p",entry.error||entry.narration||"Checkpoint saved. Narration unavailable."));
+    if(!entry.error&&!entry.narration)card.append(button("Retry narration",()=>recover("narrate",entry.input_id)));
+    return card;
+  });
+  const newest=view.move;
+  if(newest||view.quest||world.oracle){
+    const details=node("p",newest?label(newest.id.split("/").at(-1))+" · "+label(newest.outcome):
+      world.oracle?"Oracle checkpoint":label(view.quest.stage));details.className="muted";entries.push(details);
+  }
+  world.testimony.forEach(t=>entries.push(node("p",(names.get(t.speaker)||"NPC")+": “"+t.statement+"”")));
+  $("journal").replaceChildren(...(entries.length?entries:[node("p","You are at the station’s arrival deck. Describe what you want to do.")]));
+  $("journal").scrollTop=$("journal").scrollHeight;
+  $("debug").textContent=JSON.stringify({move:newest,quest:view.quest,oracle:world.oracle,revision:view.revision},null,2);
+  $("choices").replaceChildren(...(!active_input?view.choices.map(choice=>button(label(choice),()=>send(choice))):[]));
+  $("retry-controls").replaceChildren(...(active_input?[button("Retry saved input",()=>recover("retry",active_input)),button("Set aside input",()=>recover("set-aside",active_input))]:
+    !view.choices.length&&["awaiting_consequence","oracle_question","oracle_drawn","threshold_ready"].includes(view.stage)?
+    [button("Resume pending action",()=>send("resume"))]:[]));
+  $("intent-form").hidden=Boolean(active_input||view.choices.length||view.ending);
+  document.querySelectorAll("#intent-form button,#intent").forEach(e=>e.disabled=busy);
+}
+async function work(call,message){
+  if(busy||!ready)return;busy=true;render();status(message);
+  try{current=await call();status("Saved · revision "+current.view.revision);return true}
+  catch(error){status(error.message,true);try{current=await api(path())}catch{}return false}
+  finally{busy=false;render()}
+}
+async function send(text){
+  if(!text||!current)return;
+  const request={input_id:crypto.randomUUID(),expected_revision:current.view.revision,text};
+  const saved=await work(()=>api(path()+"/input",request),"Resolving action…");
+  if(saved&&!current.active_input)$("intent").value="";
+}
+async function recover(operation,id){await work(()=>api(path()+"/"+operation+"/"+encodeURIComponent(id),{}),"Resuming saved checkpoint…")}
+$("open-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||!ready)return;campaign=$("campaign").value.trim();
+  await work(()=>api(path()+"/start",{}),"Opening campaign…");if(current)confirmSave();
+});
+$("intent-form").addEventListener("submit",e=>{e.preventDefault();send($("intent").value.trim())});
+(async()=>{
+  try{
+    const config=await api("/api/play/config");ready=config.ready;
+    $("provider").textContent=config.ready?(config.mode==="live"?config.provider+" · "+config.model+" · configured":"Scripted · offline"):"Provider setup required";
+    if(!ready){status(config.error||"Configure the provider on this machine.",true);return}
+    try{const saved=localStorage.getItem("starforged.campaign");if(saved)$("campaign").value=saved}catch{}
+  }catch(error){status(error.message,true)}
+})();
+</script>
+</body></html>

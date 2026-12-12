@@ -13,7 +13,7 @@ from .turn import (
     Identifier, InterpretWorldOracle, Investigation, ResolveWorldMove, Revision, StartAction,
     SufferCost, TurnView, WorldEffect,
 )
-from .world import GenerateScene, GenerationContext, Text, WorldProposal, WorldRecord, WorldView
+from .world import Deal, WorldPlan, GenerateScene, GenerationContext, Text, WorldProposal, WorldRecord, WorldView
 from .world_engine import generation_context, project
 
 
@@ -30,11 +30,14 @@ class AdjudicationRequest(WorldRecord):
     text: Text
     revision: Revision
     player_world: WorldView
+    private_context: dict | None = None
 
 
 class ContextualOutcome(WorldRecord):
     effect: WorldEffect
     cost: SufferCost | None = None
+    plan: WorldPlan | None = None
+    deal: Deal | None = None
 
 
 class Adjudicator(Protocol):
@@ -138,7 +141,7 @@ class ScriptedSession:
             if move and move.world_move and move.stage == "awaiting_consequence":
                 outcome = ContextualOutcome.model_validate(self.adjudicator.consequence(move))
                 return ResolveWorldMove(**fields, target_id=move.world_move.proposal.target_id,
-                                        effect=outcome.effect, cost=outcome.cost)
+                                        effect=outcome.effect, cost=outcome.cost, plan=outcome.plan, deal=outcome.deal)
         raise TurnRejected("Resolve the current checkpoint using its recorded options")
 
     def narrate(self, input_id: str) -> str:

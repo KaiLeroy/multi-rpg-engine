@@ -9,11 +9,11 @@ from .rules.momentum import MomentumRoll
 from .world import EntityChange, WorldDelta, WorldState
 from .turn import SECURE_ADVANTAGE, CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 9
-_ADDITIVE_SCHEMAS = {3, 4, 5, 6, 7, 8}
+_SCHEMA_VERSION = 10
+_ADDITIVE_SCHEMAS = {3, 4, 5, 6, 7, 8, 9}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-016 fixture at a new path."
+    "to resume it, or create an SF-017 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -234,6 +234,16 @@ class CampaignStore:
                 if event.operation != operation:
                     raise OperationConflict("Operation ID conflicts with an existing request")
                 return event.view
+            if operation.operation_id.startswith("play/"):
+                # The final suffix is one of the orchestration-owned step IDs.
+                relative = operation.operation_id.removeprefix("play/")
+                input_id = relative.split("/", 1)[0]
+                active = connection.execute(
+                    "SELECT 1 FROM player_input WHERE input_id=? AND result_revision IS NULL AND rejected IS NULL",
+                    (input_id,),
+                ).fetchone()
+                if active is None:
+                    raise OperationConflict("The browser input is no longer active")
             if state.revision != operation.expected_revision:
                 raise StaleRevision("Operation targets a stale campaign revision")
             started = isinstance(operation, StartAction)

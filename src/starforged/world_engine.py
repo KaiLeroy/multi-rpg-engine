@@ -3,8 +3,8 @@
 from .quests import TurnRejected
 from .turn import CHECK_GEAR, COMPEL, FACE_DANGER, GATHER_INFORMATION, SECURE_ADVANTAGE
 from .world import (
-    Attempt, Entity, GenerateScene, GenerationContext, Interact, Observation, Property, Testimony,
-    Travel, WorldMove, WorldState, WorldView,
+    Attach, Attempt, ChangeProperty, CommitAccess, Entity, GenerateScene, GenerationContext, Interact, Observation, Property, Testimony,
+    RecordClaim, Reveal, Transfer, Travel, WorldMove, WorldPlan, WorldState, WorldView,
 )
 
 
@@ -29,7 +29,11 @@ def accessible(world: WorldState, entity: Entity) -> bool:
     if entity.kind == "location":
         return entity.entity_id == world.location_id
     holder = entity.holder
+    seen = {entity.entity_id}
     while holder not in {world.location_id, world.character_id, None}:
+        if holder in seen:
+            return False
+        seen.add(holder)
         container = world.get(holder)
         if (container is None or container.hidden or container.kind == "npc"
             or container.value("open") is not True):
@@ -220,12 +224,39 @@ def _attempt_context(world: WorldState, target: Entity, means_id: str | None) ->
 
 def authorize_move(world: WorldState, proposal: WorldMove) -> tuple[WorldState, str]:
     move, intent = proposal.move_id, proposal.intent
+    method = proposal.method
+    if method is not None:
+        if not proposal.grounds or not proposal.stakes:
+            raise TurnRejected("A contextual move needs established grounds and observable stakes")
+        validate_grounds(world, proposal.grounds)
+        if move != CHECK_GEAR and proposal.target_id not in {ground.entity_id for ground in proposal.grounds}:
+            raise TurnRejected("The move's target must be grounded")
     if move == CHECK_GEAR:
-        if (intent != "find_gear" or proposal.approach is not None or proposal.means_id is not None
-            or proposal.target_id in world.absent or world.get(proposal.target_id)
-            or not any(item.entity_id == proposal.target_id for item in world.gear_slots)):
+        if ((intent != "find_gear" if method is None else method != "check_personal_gear")
+            or proposal.approach is not None or proposal.target_id in world.absent or world.get(proposal.target_id)):
+            raise TurnRejected("Gear check requires plausible equipment of uncertain ownership")
+        candidate = proposal.gear_candidate
+        established = next((item for item in world.gear_slots if item.entity_id == proposal.target_id), None)
+        if candidate is not None:
+            source = world.get(proposal.means_id) if proposal.means_id else None
+            gear_class = source.value("gear_class") if source else None
+            if (established or method is None or not source or source.holder != world.character_id
+                or source.hidden or not isinstance(gear_class, str) or candidate.kind != "object" or candidate.hidden
+                or candidate.linked_to or candidate.connects or candidate.holder != world.character_id
+                or not any(ground.entity_id == source.entity_id and ground.property_key == "gear_class"
+                           for ground in proposal.grounds)
+                or candidate.entity_id != proposal.target_id
+                or candidate.entity_id != f"{source.entity_id}/{gear_class}"
+                or candidate.value("portable") is not True
+                or any(prop.key not in {"portable", "material", "rigid", "conductive", "fitting", "opaque"}
+                       or not prop.public for prop in candidate.properties)):
+                raise TurnRejected("A new gear candidate must match an established carried kit and unique slot")
+            world = WorldState.model_validate(world.model_copy(update={"gear_slots": (*world.gear_slots, candidate)}))
+        elif established is None or proposal.means_id is not None:
             raise TurnRejected("Gear check requires plausible equipment of uncertain ownership")
         return world, "supply"
+    if proposal.gear_candidate is not None:
+        raise TurnRejected("Only Check Your Gear can propose a personal kit candidate")
 
     target = _require(world, proposal.target_id)
     if target.hidden or not accessible(world, target) or world.location_id not in world.generated:
@@ -236,25 +267,30 @@ def authorize_move(world: WorldState, proposal: WorldMove) -> tuple[WorldState, 
     )):
         raise TurnRejected("The proposed means are unavailable")
     if move == SECURE_ADVANTAGE:
-        if (intent != "configure" or proposal.approach != "wits" or means or target.kind != "object"
+        if ((intent != "configure" if method is None else method not in {"configure", "optimize", "hack", "disrupt"})
+            or proposal.approach not in ({"shadow", "wits"} if method == "hack" else {"wits"})
+            or means or target.kind != "object"
             or target.value("electronic") is not True or target.value("energized") is not True
-            or target.value("powered") is not False or target.value("damaged") is True):
+            or (target.value("powered") is not False if method in {None, "configure"}
+                else target.value("powered") is not True)
+            or target.value("damaged") is True):
             raise TurnRejected("This device cannot be configured under the established conditions")
-        stat = "wits"
+        stat = proposal.approach
     elif move == GATHER_INFORMATION:
         linked = world.get(target.linked_to) if target.linked_to else None
-        if (intent != "study" or proposal.approach is not None or means or target.kind != "object"
+        if ((intent != "study" if method is None else method != "investigate") or proposal.approach is not None or means or target.kind != "object"
             or target.value("investigable") is not True or linked is None or not linked.hidden):
             raise TurnRejected("Investigation requires an accessible source with uncertain evidence")
         stat = "wits"
     elif move == COMPEL:
-        if (intent != "request_access" or target.kind != "npc" or target.value("commitment") == "access"
+        if ((intent != "request_access" if method is None else method != "bargain") or target.kind != "npc" or target.value("commitment") == "access"
             or proposal.approach not in {"heart", "iron", "shadow"} or means is None
             or means.holder != target.entity_id or means.value("material") != target.value("needs_material")):
             raise TurnRejected("This request requires a present NPC and established leverage")
         stat = proposal.approach
     else:
-        if (intent != "cross" or not target.connects or target.value("open") is not True
+        if ((intent != "cross" if method is None else method != "face_risk")
+            or (method is None and (not target.connects or target.value("open") is not True))
             or target.value("hazardous") is not True or target.value("braced") is True
             or target.value("stabilized") is True or not proposal.approach or means):
             raise TurnRejected("This crossing requires an actual unresolved danger")
@@ -309,3 +345,124 @@ def outcome_effect(world: WorldState, proposal: WorldMove, effect: str, source: 
             target = _require(world, target.entity_id)
         return property_change(world, target, key, True, source)
     raise TurnRejected("Unsupported world outcome")
+
+
+def validate_grounds(world: WorldState, grounds) -> None:
+    for ground in grounds:
+        entity = world.get(ground.entity_id) or next(
+            (detail.entity for detail in world.incidental if detail.entity.entity_id == ground.entity_id), None,
+        )
+        if entity is None or entity.hidden or (
+            not accessible(world, entity) and not any(
+                record.entity_id == entity.entity_id and record.holder == entity.holder
+                for record in world.observations
+            )
+        ):
+            raise TurnRejected("A proposed ground is unavailable")
+        if not any(prop.public and prop.key == ground.property_key and prop.value == ground.expected
+                   for prop in entity.properties):
+            raise TurnRejected("An established property does not match the proposed grounds")
+
+
+def apply_plan(
+    world: WorldState, plan: WorldPlan, source: str, *, scope: set[str] | None = None,
+    outcome: str = "certain", allow_commitment: bool = False,
+) -> WorldState:
+    """Apply bounded, checked domain transitions as one candidate world."""
+    validate_grounds(world, plan.grounds)
+    grounded = {ground.entity_id for ground in plan.grounds}
+    for step in plan.steps:
+        if isinstance(step, (RecordClaim, CommitAccess)):
+            target_id = step.speaker_id
+        else:
+            target_id = step.source_id if isinstance(step, Reveal) else step.target_id
+        if target_id not in grounded or (scope is not None and target_id not in scope):
+            raise TurnRejected("The plan exceeds its recorded grounds or move scope")
+        target = world.get(target_id)
+        if target is None:
+            detail = next((detail for detail in world.incidental if detail.entity.entity_id == target_id), None)
+            if detail is None or detail.entity.hidden or not accessible(world, detail.entity):
+                raise TurnRejected("The proposed target is unavailable")
+            target = detail.entity
+            world = world.model_copy(update={
+                "entities": (*world.entities, target),
+                "incidental": tuple(item for item in world.incidental if item != detail),
+            })
+        if target.hidden or not accessible(world, target):
+            raise TurnRejected("The proposed target is unavailable")
+        if outcome == "miss" and not isinstance(step, ChangeProperty):
+            raise TurnRejected("This adverse outcome cannot transfer, attach or reveal an object")
+        if isinstance(step, RecordClaim):
+            if target.kind != "npc" or any(
+                item.speaker == target_id and item.statement == step.statement for item in world.testimony
+            ):
+                raise TurnRejected("A new claim requires an accessible NPC and distinct testimony")
+            world = world.model_copy(update={"testimony": (*world.testimony, Testimony(
+                speaker=target_id, statement=step.statement, source=source,
+            ))})
+        elif isinstance(step, CommitAccess):
+            access = world.get(step.access_id)
+            if (not allow_commitment or outcome != "hit" or target.kind != "npc" or access is None
+                or access.hidden or access.linked_to != target_id or not accessible(world, access)):
+                raise TurnRejected("A cooperation benefit requires its authorized NPC and controlled access")
+            world = property_change(world, target, "commitment", "access", source)
+        elif isinstance(step, Transfer):
+            if target.holder != step.from_holder or target.value("portable") is not True or target.kind != "object":
+                raise TurnRejected("The proposed transfer has no matching portable object and holder")
+            if step.to_holder == world.character_id:
+                world = interact(world, Interact(intent="take", target_id=target_id), source)
+                continue
+            destination = world.get(step.to_holder)
+            if (target.holder != world.character_id or destination is None or destination.hidden
+                or not accessible(world, destination) or (scope is not None and destination.entity_id not in scope)):
+                raise TurnRejected("The transfer destination is unavailable")
+            if destination.kind == "npc":
+                world = interact(world, Interact(intent="offer", target_id=target_id, with_id=destination.entity_id), source)
+            elif destination.entity_id == world.location_id or destination.value("open") is True:
+                if destination.entity_id == target_id:
+                    raise TurnRejected("An object cannot contain itself")
+                world = update(world, target.model_copy(update={"holder": destination.entity_id}), source)
+            else:
+                raise TurnRejected("The destination cannot receive this object")
+        elif isinstance(step, Attach):
+            host = world.get(step.host_id)
+            if (host is None or step.host_id not in grounded or host.hidden or not accessible(world, host) or host.entity_id == target_id
+                or (scope is not None and host.entity_id not in scope)
+                or target.holder != world.character_id or target.value("portable") is not True
+                or target.value("fitting") is None or target.value("fitting") != host.value("socket")
+                or any(item.holder == host.entity_id and item.value("fitting") == host.value("socket")
+                       for item in world.entities)):
+                raise TurnRejected("A held compatible fitting and free, accessible socket are required")
+            world = update(world, target.model_copy(update={"holder": host.entity_id}), source)
+            world = _seen(world, world.get(target_id), source)
+        elif isinstance(step, Reveal):
+            if outcome != "hit" or target.value("investigable") is not True:
+                raise TurnRejected("Revealing linked evidence requires an authorized discovery")
+            world = outcome_effect(world, WorldMove(move_id=GATHER_INFORMATION, target_id=target_id,
+                                                    intent="study"), "discover", source)
+        else:
+            key, value = step.property_key, step.value
+            if target.kind != "object" or target.value(key) is not step.expected or value is step.expected:
+                raise TurnRejected("The proposed change does not match a mutable property and its prior value")
+            attached = tuple(item for item in world.entities if item.holder == target.entity_id)
+            if outcome == "miss":
+                allowed = (key == "damaged" and value and target.value("serviceable") is True
+                           or key == "open" and not value and target.value("hazardous") is True
+                           or key == "powered" and not value and target.value("electronic") is True)
+            else:
+                allowed = {
+                    "open": _can_release(world, target) if value else True,
+                    "powered": target.value("electronic") is True and target.value("energized") is True
+                               and (not value or outcome == "hit" or any(
+                                   item.value("conductive") is True for item in attached)),
+                    "shielded": target.value("shieldable") is True
+                                and (not value or any(item.value("opaque") is True for item in attached)),
+                    "damaged": not value and target.value("serviceable") is True
+                               and any(item.value("spare_fuse") is True for item in attached),
+                    "stabilized": value and target.value("hazardous") is True
+                                  and (outcome == "hit" or any(item.value("rigid") is True for item in attached)),
+                }[key]
+            if not allowed:
+                raise TurnRejected("The interaction lacks the established means for this property change")
+            world = property_change(world, target, key, value, source)
+    return WorldState.model_validate(world)

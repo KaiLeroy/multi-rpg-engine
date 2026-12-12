@@ -104,9 +104,9 @@ try {
     Write-LaunchLog "Backend is healthy at $baseUrl/"
     if (!$Check) {
         try {
-            Start-Process "$baseUrl/"
+            Start-Process "$baseUrl/play"
         } catch {
-            Write-LaunchLog "Could not open your browser. Open $baseUrl/ manually."
+            Write-LaunchLog "Could not open your browser. Open $baseUrl/play manually."
         }
         Write-LaunchLog 'Press Ctrl+C or close this window to stop the server.'
         $server.WaitForExit()

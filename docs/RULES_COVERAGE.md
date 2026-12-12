@@ -66,3 +66,10 @@ Later coverage includes other legacy moves (224–225), Companion Takes a Hit an
 SF-016 reuses previously verified Face Danger, Secure an Advantage, Gather Information, Compel, Check Your Gear, ordinary momentum and preparation, Tech’s starting ability, vows, progress, legacy rewards, and the core/yes-no oracle kernel. The world dispatcher validates targets and contextual transitions separately from the scenario adapter. Secure an Advantage’s supported electronic trigger now uses a validated device context with stable entity IDs. The mock supports technical access and consensual NPC access through distinct locations and effects.
 
 The scripted world applies ordinary no-roll interactions when success is certain and uses typed world effects for required hit and miss consequences. Misses use contextual setbacks. The optional random Pay the Price table remains excluded. World follow-up oaths without an established objective and unsupported severe outcomes remain outstanding. The existing fixture paths retain their earlier coverage. This milestone integrates verified mechanics and does not establish new official rules.
+
+
+## SF-017 generalized interactions
+
+SF-017 integrates the existing official move, cost, Tech, oracle and quest procedures into browser sessions. Reusable plans act on established properties, supported physical relations and local targets. Plans grant no numeric bonuses. Qualifying electronic configurations can use the same mandatory Tech add and optional reroll with contextual evidence. Contextual outcome plans and counteroffers remain tied to the accepted roll and recorded player choice.
+
+Dynamic questions use the existing yes/no odds or core tables and cannot replace a populated canonical slot. Known-inventory checks still use Check Your Gear. Dedicated Pay the Price random-table execution remains excluded. Simulated provider routes verify engine behavior, while real-provider plausibility, creative usefulness and live oath-to-ending play remain to be assessed. No new official mechanics were verified or added.

@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-016 — Persistent world and generalized scripted gameplay](tasks/SF-016.md). After acceptance, select a live provider through the neutral interface, evaluate generation and unexpected player intents, and connect the minimal browser gameplay. Broader mechanics remain deferred unless first playtesting identifies a concrete blocker.
+Current task: [SF-017 — Live AI adjudication and first playable browser adventure](tasks/SF-017.md). After review, configure the user-selected provider and play The Silent Station. Use the agreed generation and gameplay rubric to decide whether to retain the compositional approach. Add further mechanics or campaign management only in response to concrete playtest blockers.
