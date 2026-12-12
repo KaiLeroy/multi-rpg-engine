@@ -17,6 +17,10 @@ from .rules.momentum import (
 )
 from .rules.progress import ProgressChange, ProgressRollResult, ProgressTrack, Rank
 from .rules.tech import TECH_START
+from .world import (
+    AskWorld, GenerateScene, Interact, Travel, WorldDelta, WorldMove, WorldObserve,
+    WorldQuest, WorldResolution, WorldState, WorldView, eligible_tech,
+)
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
 
 HEAL = "starforged/moves/recover/heal"
@@ -271,6 +275,7 @@ class Operation(TurnRecord):
     operation_id: Identifier
     expected_revision: Revision
     action_id: Identifier
+    player_text: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
 
 
 class SwearVow(TurnRecord):
@@ -415,10 +420,30 @@ class AdventureSite(TurnRecord):
     item: Literal["unknown", "owned", "absent", "with_keeper"] = "unknown"
 
 
+class DrawWorldOracle(Operation):
+    kind: Literal["draw_world_oracle"] = "draw_world_oracle"
+
+
+class InterpretWorldOracle(Operation):
+    kind: Literal["interpret_world_oracle"] = "interpret_world_oracle"
+    interpretation: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
+
+
+type WorldEffect = Literal["prepare", "discover", "agree", "counteroffer", "stabilize", "setback"]
+
+
+class ResolveWorldMove(Operation):
+    kind: Literal["resolve_world_move"] = "resolve_world_move"
+    target_id: Identifier
+    effect: WorldEffect
+    cost: SufferCost | None = None
+
+
 class StartAction(Operation):
     kind: Literal["start"] = "start"
     proposal: Annotated[Observe | Investigate | FaceDanger | Recover | SwearVow | QuestInteraction
-                        | ReachMilestone | FulfillVow | ForsakeVow | FaceThreshold | SecureAdvantage | Compel | CheckGear, Field(discriminator="kind")]
+                        | ReachMilestone | FulfillVow | ForsakeVow | FaceThreshold | SecureAdvantage | Compel | CheckGear | GenerateScene | Interact | Travel
+                        | WorldMove | WorldObserve | AskWorld | WorldQuest, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -472,7 +497,7 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest | ChooseThreshold | ChooseAdventure | ChooseTech, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest | ChooseThreshold | ChooseAdventure | ChooseTech | DrawWorldOracle | InterpretWorldOracle | ResolveWorldMove, Field(discriminator="kind")
 ]
 
 
@@ -629,24 +654,35 @@ class Investigation(TurnRecord):
     recovery: Recovery | None = None
     adventure: Adventure | None = None
     tech: TechResolution | None = None
+    world_move: WorldResolution | None = None
+    world_reward: Momentum | None = None
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "Investigation":
         validate_ordinary_roll(self.roll, allow_tech=True)
         if self.roll.tech_add is not None:
-            proposal = self.adventure.proposal if self.adventure else None
-            if (not isinstance(proposal, SecureAdvantage) or not proposal.is_tech_context
-                or self.roll.tech_add.target_id != proposal.target_fact_id
-                or self.roll.tech_add.method != proposal.electronic_method
-                or (self.tech is None and (self.roll.tech_add.amount != 1 or self.roll.outcome == "weak_hit"))):
+            if self.world_move:
+                proposal = self.world_move.proposal
+                eligible = (proposal.move_id == SECURE_ADVANTAGE and proposal.intent == "configure"
+                            and proposal.target_id == self.roll.tech_add.target_id
+                            and proposal.approach == "wits")
+            else:
+                proposal = self.adventure.proposal if self.adventure else None
+                eligible = (isinstance(proposal, SecureAdvantage) and proposal.is_tech_context
+                            and proposal.target_fact_id == self.roll.tech_add.target_id
+                            and proposal.electronic_method == self.roll.tech_add.method)
+            if (not eligible or (self.tech is None and (
+                self.roll.tech_add.amount != 1 or self.roll.outcome == "weak_hit"
+            ))):
                 raise ValueError("Tech add requires its recorded eligible action and choice")
         if self.tech is not None and self.roll != (self.tech.replacement or self.tech.initial):
             raise ValueError("Active throw must match the committed Tech choice")
         if (self.stage == "awaiting_tech") != bool(self.tech and self.tech.choice is None):
             raise ValueError("Tech choice must match the pending stage")
         if self.stage in {"awaiting_burn", "awaiting_tech"} and self.roll.tech_add and (
-            self.costs or self.adventure.effect or self.adventure.earned_add or self.adventure.choices
-            or self.adventure.momentum or self.adventure.selected or self.adventure.counteroffer
+            self.costs or self.world_reward or (self.world_move and (self.world_move.choices or self.world_move.consequence))
+            or (self.adventure and (self.adventure.effect or self.adventure.earned_add or self.adventure.choices
+                                   or self.adventure.momentum or self.adventure.selected or self.adventure.counteroffer))
         ):
             raise ValueError("A pending Tech throw cannot have outcome effects")
         if self.adventure:
@@ -654,11 +690,16 @@ class Investigation(TurnRecord):
             move = {"secure_advantage": SECURE_ADVANTAGE, "compel": COMPEL, "check_gear": CHECK_GEAR}[proposal.kind]
             if self.move_id != move or isinstance(proposal, CheckGear) != (self.adventure.roll_time_supply is not None):
                 raise ValueError("Adventure checkpoint requires its original proposal and roll-time supply")
-        elif self.move_id in _ADVENTURE_MOVES:
+        elif self.move_id in _ADVENTURE_MOVES and self.world_move is None:
             raise ValueError("Adventure move requires its checkpoint")
-        if (self.stage == "awaiting_adventure") != bool(self.adventure and self.adventure.choices):
+        if self.world_move and (self.world_move.proposal.move_id != self.move_id or self.adventure or self.approach
+                                or self.roll.original.base_value != self.world_move.base):
+            raise ValueError("World roll requires its original authorized move and base")
+        if (self.stage == "awaiting_adventure") != bool(
+            (self.adventure and self.adventure.choices) or (self.world_move and self.world_move.choices)
+        ):
             raise ValueError("Adventure choices must match the active stage")
-        if (self.move_id == FACE_DANGER) != (self.approach is not None):
+        if (self.move_id == FACE_DANGER and self.world_move is None) != (self.approach is not None):
             raise ValueError("Face Danger requires its recorded approach")
         if self.move_id in {HEAL, HEARTEN, RESUPPLY}:
             if self.recovery is None or self.recovery.proposal.move_id != self.move_id:
@@ -747,6 +788,7 @@ class Vow(TurnRecord):
     achievements: tuple[Identifier, ...] = ()
     retries: Revision = 0
     retry_ready: bool = True
+    recommit_evidence: tuple[Identifier, ...] = ()
     reward_id: Identifier | None = None
     forsake_consequence: Identifier | None = None
 
@@ -902,6 +944,7 @@ class CampaignState(TurnRecord):
     threshold_pending: ThresholdCheckpoint | None = None
     next_roll_add: NextRollAdd | None = None
     adventure_site: AdventureSite | None = None
+    world: WorldState | None = None
 
     def payment_track(self, track_id: str) -> ActiveTrack | None:
         if self.vows:
@@ -912,6 +955,10 @@ class CampaignState(TurnRecord):
 
     @model_validator(mode="after")
     def check_state(self) -> "CampaignState":
+        if self.world and (self.world.character_id != self.character.character_id
+                           or self.adventure_site is not None or self.recovery_site is not None
+                           or (self.world.oracle and (self.pending or self.quest_pending or self.threshold_pending))):
+            raise ValueError("World character and pending action must be authoritative")
         if self.next_roll_add is not None and self.next_roll_add.earned_revision > self.revision:
             raise ValueError("Next-roll add cannot come from a future revision")
         fact_ids = {fact.fact_id for fact in self.facts}
@@ -933,6 +980,18 @@ class CampaignState(TurnRecord):
                         else getattr(self.character, proposal.approach if isinstance(proposal, SecureAdvantage) else proposal.stat))
                 if self.adventure_site is None:
                     raise ValueError("Adventure checkpoint needs an enabled fixture")
+            if self.pending.world_move:
+                move = self.pending.world_move
+                proposal = move.proposal
+                if self.world is None:
+                    raise ValueError("World roll requires a persistent world")
+                if (self.character.has_tech and eligible_tech(self.world, proposal)) != (
+                    self.pending.roll.tech_add is not None
+                ):
+                    raise ValueError("World Tech roll disagrees with owned ability or context")
+                base = move.base if proposal.move_id == CHECK_GEAR else getattr(
+                    self.character, proposal.approach or "wits",
+                )
             child = self.pending.suffer
             if child and child.roll_time_meter is not None and (
                 child.roll is None or child.roll.original.base_value != max(
@@ -956,7 +1015,7 @@ class CampaignState(TurnRecord):
                 raise ValueError("Tech history cannot reference a future revision")
             if self.pending.roll.original.base_value != base:
                 raise ValueError("Pending roll must use the character's stored stat")
-            expected = self.pending.cost_momentum or (adventure and adventure.momentum) or (recovery and recovery.momentum) or (
+            expected = self.pending.cost_momentum or self.pending.world_reward or (adventure and adventure.momentum) or (recovery and recovery.momentum) or (
                 self.pending.final.momentum if self.pending.final else self.pending.roll.momentum
             )
             if self.character.momentum != expected:
@@ -1040,10 +1099,10 @@ class CampaignState(TurnRecord):
 class TurnView(TurnRecord):
     revision: Revision
     action_id: Identifier
-    stage: Stage | ThresholdStage | Literal["observed", "oath_burn", "weak_choice", "miss_choice",
+    stage: Stage | ThresholdStage | Literal["world", "oracle_question", "oracle_drawn", "observed", "oath_burn", "weak_choice", "miss_choice",
                            "forsake_choice", "quest_blocked", "quest_completed"]
     momentum: int
-    research_access: Literal["terminal", "sealed_section"]
+    research_access: Literal["terminal", "sealed_section"] | None
     facts: tuple[VisibleFact, ...] = ()
     investigation: Investigation | None = None
     hatch_access: Literal["jammed", "open", "obstructed"] | None = None
@@ -1060,6 +1119,7 @@ class TurnView(TurnRecord):
     threshold: ThresholdCheckpoint | None = None
     character_status: Literal["active", "dead", "lost"] = "active"
     assets: tuple[AssetOwnership, ...] = ()
+    world: WorldView | None = None
     next_roll_add: NextRollAdd | None = None
     adventure_site: AdventureSite | None = None
     ending: CharacterEnding | None = None
@@ -1079,6 +1139,7 @@ class TurnEvent(TurnRecord):
     operation: TurnOperation
     previous_momentum: int
     view: TurnView
+    world_delta: WorldDelta | None = None
 
     @model_validator(mode="after")
     def check_tech_operation(self) -> "TurnEvent":
@@ -1086,7 +1147,10 @@ class TurnEvent(TurnRecord):
         if tech:
             if self.view.revision == tech.initial_revision and (
                 not isinstance(self.operation, StartAction) or self.operation.action_id != self.view.action_id
-                or self.operation.proposal != self.view.investigation.adventure.proposal
+                or self.operation.proposal != (
+                    self.view.investigation.world_move.proposal if self.view.investigation.world_move
+                    else self.view.investigation.adventure.proposal
+                )
             ):
                 raise ValueError("Tech history must preserve its original action")
             if self.view.revision == tech.choice_revision and (

@@ -6,13 +6,14 @@ from contextlib import closing
 from pathlib import Path
 
 from .rules.momentum import MomentumRoll
+from .world import EntityChange, WorldDelta, WorldState
 from .turn import SECURE_ADVANTAGE, CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 8
-_ADDITIVE_SCHEMAS = {3, 4, 5, 6, 7}
+_SCHEMA_VERSION = 9
+_ADDITIVE_SCHEMAS = {3, 4, 5, 6, 7, 8}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-015 fixture at a new path."
+    "to resume it, or create an SF-016 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -27,6 +28,24 @@ def _recorded_rolls(view: TurnView) -> tuple[MomentumRoll | None, ...]:
         threshold.roll if threshold else None,
         quest.oath if quest else None,
         quest.follow_up_oath if quest else None,
+    )
+
+
+def _world_delta(before: WorldState | None, after: WorldState | None) -> WorldDelta | None:
+    if before is None or after is None or before == after:
+        return None
+    old = {entity.entity_id: entity for entity in before.entities}
+    new = {entity.entity_id: entity for entity in after.entities}
+    return WorldDelta(
+        location_before=before.location_id, location_after=after.location_id,
+        entities=tuple(EntityChange(before=old.get(key), after=new.get(key))
+                       for key in dict.fromkeys((*old, *new)) if old.get(key) != new.get(key)),
+        promoted=tuple(detail.entity.entity_id for detail in before.incidental if detail not in after.incidental),
+        generated=tuple(item for item in after.generated if item not in before.generated),
+        absent=tuple(item for item in after.absent if item not in before.absent),
+        cleared_absences=tuple(item for item in before.absent if item not in after.absent),
+        evidence=tuple(item for item in after.evidence if item not in before.evidence),
+        oracle_before=before.oracle, oracle_after=after.oracle,
     )
 
 
@@ -47,7 +66,8 @@ class CampaignStore:
     def initialize(self, state: CampaignState) -> None:
         state = CampaignState.model_validate(state)
         if (state.revision != 0 or state.pending is not None or state.quest_pending is not None
-            or state.threshold_pending is not None or state.next_roll_add is not None):
+            or state.threshold_pending is not None or state.next_roll_add is not None
+            or (state.world and state.world.oracle)):
             raise ValueError("A new campaign must have revision zero and no pending action")
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -130,7 +150,11 @@ class CampaignStore:
                 result = origin.investigation
                 if (origin.next_roll_add != source or origin.action_id != source.action_id
                     or result is None or result.move_id != SECURE_ADVANTAGE
-                    or result.adventure.earned_add != source):
+                    or (result.world_move is None and result.adventure.earned_add != source)
+                    or (result.world_move is not None and (
+                        result.stage != "completed" or result.final.outcome == "miss"
+                        or (result.final.outcome != "strong_hit" and result.world_move.selected != "next_roll_add")
+                    ))):
                     raise ValueError("Next-roll add lacks an earning Secure an Advantage receipt")
             for roll in spent:
                 consumed = cls._view_at(connection, roll.add_used_revision)
@@ -158,11 +182,39 @@ class CampaignStore:
             rows = connection.execute("SELECT event FROM turn_log ORDER BY revision")
             return tuple(TurnEvent.model_validate_json(row[0]) for row in rows)
 
+    def receipt(self, operation_id: str) -> TurnEvent | None:
+        with closing(self._connect()) as connection:
+            self._check_schema(connection)
+            row = connection.execute("SELECT event FROM turn_log WHERE operation_id = ?", (operation_id,)).fetchone()
+            return TurnEvent.model_validate_json(row[0]) if row else None
+
     def last_view(self) -> TurnView | None:
         with closing(self._connect()) as connection:
             self._check_schema(connection)
             row = connection.execute("SELECT event FROM turn_log ORDER BY revision DESC LIMIT 1").fetchone()
             return TurnEvent.model_validate_json(row[0]).view if row else None
+
+    def backup(self, destination: Path) -> None:
+        """Export a consistent SQLite snapshot without overwriting an existing file."""
+        destination = destination.resolve()
+        with destination.open("xb"):
+            pass
+        try:
+            with closing(self._connect()) as source, closing(sqlite3.connect(destination)) as target:
+                self._check_schema(source)
+                source.backup(target)
+            copy = CampaignStore(destination)
+            copy.load()
+            copy.history()
+        except BaseException:
+            destination.unlink()
+            raise
+
+    @classmethod
+    def restore(cls, source: Path, destination: Path) -> "CampaignStore":
+        """Restore as a separate campaign file, preserving the source and its history."""
+        cls(source).backup(destination)
+        return cls(destination)
 
     def _checkpoint(
         self,
@@ -204,7 +256,8 @@ class CampaignStore:
             if updated.revision != revision or view.revision != revision:
                 raise ValueError("A checkpoint must advance the campaign revision exactly once")
             event = TurnEvent(
-                operation=operation, previous_momentum=state.character.momentum.current, view=view
+                operation=operation, previous_momentum=state.character.momentum.current, view=view,
+                world_delta=_world_delta(state.world, updated.world),
             )
             connection.execute(
                 "UPDATE campaign SET state = ? WHERE singleton = 1", (updated.model_dump_json(round_trip=True),)

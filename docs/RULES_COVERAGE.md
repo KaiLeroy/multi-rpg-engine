@@ -59,3 +59,10 @@ Later coverage includes other legacy moves (224–225), Companion Takes a Hit an
 - The published core package's commit metadata points to `daf0aeec`. Its schema matches the pack, but its Starforged JSON differs. Both supplied JSON files match upstream commit `e4dbbd92`. The loader enforces the supplied hashes.
 - The standard move list has 56 entries. The complete index has 68 typed moves because 12 live under asset abilities. Asset abilities, including Tech's first ability, have their own IDs and retain the source's zero-based suffixes. Execution is covered separately by the implementation entries above.
 - Compare each candidate record against the exact official edition, recording page or card, wording or timing discrepancies, prerequisites, outcomes and required follow-ups. Record the official reconciliation before implementing a handler. Keep upstream reference bytes unchanged. If either source is missing or ambiguous, leave verification pending and record the unresolved question for design review.
+
+
+## SF-016 world integration
+
+SF-016 reuses previously verified Face Danger, Secure an Advantage, Gather Information, Compel, Check Your Gear, ordinary momentum and preparation, Tech’s starting ability, vows, progress, legacy rewards, and the core/yes-no oracle kernel. The world dispatcher validates targets and contextual transitions separately from the scenario adapter. Secure an Advantage’s supported electronic trigger now uses a validated device context with stable entity IDs. The mock supports technical access and consensual NPC access through distinct locations and effects.
+
+The scripted world applies ordinary no-roll interactions when success is certain and uses typed world effects for required hit and miss consequences. Misses use contextual setbacks. The optional random Pay the Price table remains excluded. World follow-up oaths without an established objective and unsupported severe outcomes remain outstanding. The existing fixture paths retain their earlier coverage. This milestone integrates verified mechanics and does not establish new official rules.

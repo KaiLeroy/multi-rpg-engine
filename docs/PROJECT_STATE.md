@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-015 implementation pending review | Proposed next task: persistent world and scripted adjudication.
+Date: 2026-12-12 | Phase: SF-016 implementation pending review | Proposed next task: live provider integration and browser gameplay.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -68,3 +68,10 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SQLite v8 upgrades valid v3–v7 fixture saves on the first accepted write. Actual v7 saves with earned and already consumed preparation resumed without retroactive Tech ownership, changed dice or changed prior receipts. General campaign migration remains a gate for playtesting.
 - SF-015 passed 752 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The pull request records the full CI and launcher results.
 - Next, transition to persistent world representation and scripted adjudication with stable entity IDs, progressive generation, dynamic object granularity, separated knowledge and engine-authoritative state. Existing scripted mechanics serve as reference and regression paths. Final scenario, provider choice and unsupported severe or cost branches remain open.
+
+- The central design chat accepted SF-015 and confirmed its CI. PR #15 merged at `9bcfa2d`. [SF-015 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48909339417)
+- SF-016 was implemented in three dependent packages. The world and knowledge package added compositional records, additive schema v9 and file-level backup/restore. The interaction package added revision-guarded typed proposals, committed oracle questions and interpretations, reusable entity-directed moves and a provider-neutral text and narration boundary. The scenario package added two deterministic Silent Station paths and the opt-in developer API.
+- Source context precedes action adjudication during mock generation. Paired saves demonstrate different effects from established properties, contextual uses for incidental objects, and a property change that enables a legitimate retry. Permanent adoption of the compositional approach remains conditional on live evaluation.
+- An actual v8 fixture with a pending Tech choice and spent preparation resumed on v9 with the original dice and byte-identical receipts. Legacy fixture saves retain their existing path. General campaign migration, named rollback UX, and browser gameplay are outside the current implementation.
+- The world slice intentionally limits electronic action to eligible configurations, unsupported severe consequences that need an unestablished objective stay pending, and live intent interpretation, creative generation quality, and semantic plausibility are unverified. The next milestone should compare live generation across equivalent and contrasting scenes, test unexpected intents, and collect gameplay feedback before expanding mechanics.
+- SF-016 passed 771 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The review PR records the Linux and Windows CI matrix, launcher and cache checks.

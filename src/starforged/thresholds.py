@@ -140,6 +140,11 @@ def continue_threshold(
             state, checkpoint.action_id, ForsakeVow(vow_id=operation.vow_id), dice,
         )
     else:
+        if state.world is not None:
+            return state, checkpoint.model_copy(update={
+                "stage": "threshold_blocked",
+                "unresolved": "A fitting world objective for the required extreme vow has not been established.",
+            })
         burden, promise = _VISIONS[checkpoint.move_id]
         if state.character.conditions.has_impact(burden) or operation.required_modifier:
             reason = ("The existing burden cannot be stacked or rebound to a different vow."

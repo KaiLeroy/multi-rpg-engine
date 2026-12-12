@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-015 uses SQLite schema v8. Valid SF-010 v3 through SF-014 v7 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
+SF-016 uses SQLite schema v9. Valid SF-010 v3 through SF-015 v8 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -272,3 +272,25 @@ Submit `SecureAdvantage(target_fact_id="maintenance_console", approach="wits", e
 On an initial unburned weak hit, `view.investigation.tech.legal_choices` offers `keep` and `press_luck`. Submit `ChooseTech` with the same action ID and current revision. Pressing luck rolls a fresh d6 and two d10s, uses Tech +2, and commits the replacement even if worse. Any preparation add already spent on the move carries over. The chosen throw may then offer the usual `ChooseBurn` decision. Without a legal burn, the choice and the normal outcome effects commit together. The journal preserves both throws, their modifier sources, and the selected result.
 
 This timing uses the unburned momentum-adjusted result before Tech and checks burn only after the player chooses the throw. It is the bounded fixture interpretation. Abilities 1 and 2 remain locked. General asset acquisition, upgrades, new electronic contexts and advancement remain outside this slice.
+
+
+## The Silent Station scripted developer API
+
+SF-016 adds an opt-in research-station campaign with an authoritative world, a scripted text adapter, and automatic checkpoint saves. Its built-in provider recognizes a bounded set of phrases. The regular launcher and health page still work without developer mode.
+
+Set `STARFORGED_SCRIPTED_CAMPAIGN` to the path of a new SQLite campaign before launching locally. From the repository root, the service resolves the pinned data in `data/datasworn` unless `STARFORGED_DATASWORN` is set.
+
+- `GET /dev/scripted` returns the current revision, last-known observations, and any pending checkpoint. The service initializes a new campaign if the configured file does not exist.
+- `POST /dev/scripted` accepts an input ID, the expected revision, and text. For example, send `{"input_id":"look-1","expected_revision":0,"text":"Look around"}`. A second input could be “I swear to recover the research”. Unrecognized text yields an explicit unsupported result.
+- During a pause, use `Continue` for an engine or scripted adjudicator step, such as an oracle draw or consequence. Use the concrete player choice when one is offered, such as `Keep`, `Press luck`, or `Accept`. The mock does not select voluntary options. Exact input replay returns its original checkpoint without rerolling.
+- A snapshot stores canonical entities and last-known observations separately. NPC testimony is recorded as testimony. Campaign backups contain the complete private state, so use the player projection for inspection during play.
+
+### Backup and restore
+
+With access to the campaign store in a developer shell, use `CampaignStore(Path("station.db")).backup(Path("station-backup.db"))`. To restore as a distinct campaign, use `CampaignStore.restore(Path("station-backup.db"), Path("station-restored.db"))` and point the developer endpoint at the restored file. Both commands require a new destination. The SQLite backup preserves the original files, all receipts and pending decisions. This is a file-level procedure. Named checkpoint UX and general campaign migration remain future work. Older fixture databases retain their original controller path and do not acquire a Silent Station world on migration.
+
+### World experiment boundaries
+
+Canonical entities use shared containment, access links, and compositional factual properties. Generation gets location purpose, occupants, history, technology and conditions, plus a bounded recent-observation summary and available core-oracle interpretations. It receives no current player intent. The scripted generator commits baseline facts before later actions and promotes an already described incidental object only when it first needs an identity in gameplay.
+
+Automated transcripts cover distinct technical and negotiated routes. Paired save tests exercise different intentions against the same baseline, access affected by established properties, and a legitimate state change that enables a retry. These are deterministic checks of structural consistency and gameplay effect. Semantic plausibility, varied live generation, and unexpected player intents remain playtest questions. The developer API has no unrestricted language model, combat, generic NPC simulation, or browser gameplay. The world slice leaves unhandled follow-up objectives and unsupported severe outcomes explicit. Older fixtures retain their previously verified branches.
