@@ -174,6 +174,14 @@ def interact(world: WorldState, proposal: Interact, source: str) -> WorldState:
         case "take":
             if target.kind != "object" or target.value("portable") is not True or target.holder == world.character_id:
                 raise TurnRejected("The object cannot be newly taken")
+            # A real object can fill a previously checked inventory slot. Its
+            # physical identity remains the one already established in the world.
+            slot_id = target.value("supplies_gear")
+            if slot_id and any(slot.entity_id == slot_id for slot in world.gear_slots):
+                world = world.model_copy(update={
+                    "gear_slots": tuple(slot for slot in world.gear_slots if slot.entity_id != slot_id),
+                    "absent": tuple(item for item in world.absent if item != slot_id),
+                })
             return evidence(update(world, target.model_copy(update={"holder": world.character_id}), source), target.entity_id)
         case "offer":
             recipient = _require(world, proposal.with_id)

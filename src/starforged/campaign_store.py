@@ -43,6 +43,7 @@ def _world_delta(before: WorldState | None, after: WorldState | None) -> WorldDe
         promoted=tuple(detail.entity.entity_id for detail in before.incidental if detail not in after.incidental),
         generated=tuple(item for item in after.generated if item not in before.generated),
         absent=tuple(item for item in after.absent if item not in before.absent),
+        cleared_absences=tuple(item for item in before.absent if item not in after.absent),
         evidence=tuple(item for item in after.evidence if item not in before.evidence),
         oracle_before=before.oracle, oracle_after=after.oracle,
     )

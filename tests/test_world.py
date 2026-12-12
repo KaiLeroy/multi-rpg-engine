@@ -419,3 +419,20 @@ def test_world_face_danger_uses_existing_required_suffer_cost(tmp_path):
     result = q.send("Continue")
     assert result.momentum == 1 and result.investigation.costs[0].requested == 1
     assert q.send("Take the catwalk to the service bay").world.location_id == "service"
+
+
+def test_later_certain_acquisition_can_fill_a_known_absent_gear_slot(tmp_path):
+    q = Station(tmp_path, 1, 9, 10)
+    q.send("Look")
+    q.send("Check my gear for a lamp")
+    assert q.send("Continue").world.absent == ("field_lamp",)
+    q.send("Walk into the laboratory")
+    q.send("Visit the service bay")
+    q.send("Look")
+    acquired = q.send("Take the bench lamp")
+    assert acquired.world.owned == ("bench_lamp",) and acquired.world.absent == ()
+    assert q.store.load().world.get("field_lamp") is None
+    assert q.store.history()[-1].world_delta.cleared_absences == ("field_lamp",)
+    with pytest.raises(TurnRejected, match="uncertain ownership"):
+        q.send("Check my gear for a lamp")
+    assert q.dice.calls == [6, 10, 10]

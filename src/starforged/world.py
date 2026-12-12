@@ -311,6 +311,7 @@ class WorldDelta(WorldRecord):
     promoted: tuple[EntityId, ...]
     generated: tuple[EntityId, ...]
     absent: tuple[EntityId, ...]
+    cleared_absences: tuple[EntityId, ...] = ()
     evidence: tuple[EntityId, ...]
     oracle_before: OracleCheckpoint | None = None
     oracle_after: OracleCheckpoint | None = None

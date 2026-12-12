@@ -109,7 +109,9 @@ def generate_station(context: GenerationContext) -> GenerateScene:
         )),)
     elif purpose == "maintenance" and any(npc.value("needs_material") == "conductive" for npc in context.occupants):
         entities = (item("diagnostics", location, "Beacon tester", "A fixed tester displays the outgoing signal.",
-                         readable=True, electronic=True, energized=True, powered=True),)
+                         readable=True, electronic=True, energized=True, powered=True),
+                    item("bench_lamp", location, "Bench lamp", "A charged portable lamp rests on its docking bracket.",
+                         portable=True, supplies_gear="field_lamp"),)
         incidental = (Incidental(entity=item(
             "service_spool", location, "Wire spool", "A partial spool of conductive wire sits by the repair bench.",
             material="conductive", portable=True,
@@ -151,6 +153,7 @@ def propose_station(text: str, view: WorldView) -> WorldProposal | None:
         "take the packing brace": Interact(intent="take", target_id="dock_brace"),
         "take the spare fuse": Interact(intent="take", target_id="spare_fuse"),
         "replace the damaged fuse": Interact(intent="repair", target_id="lab_console", with_id="spare_fuse"),
+        "take the bench lamp": Interact(intent="take", target_id="bench_lamp"),
         "take the wire spool": Interact(intent="take", target_id="service_spool"),
         "offer the fuse to the keeper": Interact(intent="offer", target_id="spare_fuse", with_id="keeper"),
         "offer the wire to the keeper": Interact(intent="offer", target_id="service_spool", with_id="keeper"),
