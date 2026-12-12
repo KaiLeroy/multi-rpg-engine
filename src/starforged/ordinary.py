@@ -7,15 +7,21 @@ from .rules.action_roll import roll_action
 from .rules.momentum import MomentumRoll, evaluate_momentum
 from .rules.tech import TECH_START, TechAdd
 from .turn import CampaignState, SecureAdvantage
+from .world import WorldMove, eligible_tech
 
 
 def ordinary_roll(
-    state: CampaignState, base: int, dice: Callable[[int], int], *, preparation: SecureAdvantage | None = None,
+    state: CampaignState, base: int, dice: Callable[[int], int], *, preparation: SecureAdvantage | WorldMove | None = None,
 ) -> tuple[CampaignState, MomentumRoll]:
     source = state.next_roll_add
+    if isinstance(preparation, WorldMove):
+        eligible = state.world is not None and eligible_tech(state.world, preparation)
+    else:
+        eligible = preparation is not None and preparation.is_tech_context
     tech = (
-        TechAdd(TECH_START, "maintenance_console", "configure", 1)
-        if preparation and preparation.is_tech_context and state.character.has_tech else None
+        TechAdd(TECH_START, preparation.target_id if isinstance(preparation, WorldMove)
+                else preparation.target_fact_id, "configure", 1)
+        if eligible and state.character.has_tech else None
     )
     roll = evaluate_momentum(
         roll_action(base_value=base, adds=int(source is not None) + int(tech is not None), dice_source=dice),

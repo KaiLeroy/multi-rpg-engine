@@ -7,11 +7,20 @@ from pydantic import TypeAdapter
 from .campaign_store import CampaignStore
 from .ordinary import ordinary_roll, press_tech_luck
 from .rules.tech import TECH_START
-from .quests import TurnRejected, continue_quest, start_quest
+from .quests import TurnRejected, continue_quest, start_quest, start_world_quest
 from .thresholds import continue_threshold, from_endure, start_direct
 from .rules.action_roll import _roll_die
 from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
+from .rules.oracle import resolve_yes_no, roll_core_oracle, roll_percentile
+from .world import (
+    AskWorld, GenerateScene, Interact, OracleCheckpoint, Travel, WorldMove, WorldObserve,
+    WorldQuest, WorldResolution,
+)
+from .world_engine import (
+    accessible, authorize_move, gear_result, generate, interact, observe, outcome_effect,
+    project, property_change, travel,
+)
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, draw_suffer_table
 from .rules.momentum import MomentumRoll, NextRollAdd, finalize_momentum_roll
 from .turn import (
@@ -25,6 +34,9 @@ from .turn import (
     CheckGear,
     ChooseAdventure,
     ChooseTech,
+    DrawWorldOracle,
+    InterpretWorldOracle,
+    ResolveWorldMove,
     TechResolution,
     Compel,
     Counteroffer,
@@ -125,6 +137,12 @@ class GameplayController:
         if isinstance(operation, StartAction):
             return self._start(state, operation)
 
+        if state.world and state.world.oracle:
+            if not isinstance(operation, (DrawWorldOracle, InterpretWorldOracle)):
+                raise TurnRejected("Resolve the outstanding oracle first")
+            return _continue_oracle(state, operation, self)
+        if isinstance(operation, (DrawWorldOracle, InterpretWorldOracle)):
+            raise TurnRejected("No pending oracle for this action")
         threshold = state.threshold_pending
         if threshold is None and isinstance(operation, ChooseThreshold) and state.pending:
             # An older save may already have committed a blocked Endure roll.
@@ -153,18 +171,34 @@ class GameplayController:
             return _finalize(state, pending, burn_choice=operation.burn)
         if isinstance(operation, ContinueCost):
             return _continue_cost(state, pending, operation, self)
+        if isinstance(operation, ResolveWorldMove):
+            return _resolve_world_move(state, pending, operation, self)
         if isinstance(operation, ChooseAdventure):
+            if pending.world_move:
+                return _choose_world(state, pending, operation, self)
             return _choose_adventure(state, pending, operation, self)
         if isinstance(operation, ChooseRecovery):
             return _choose_recovery(state, pending, operation, self)
         if isinstance(operation, ChooseSuffer):
             return _choose_suffer(state, pending, operation, self)
+        if pending.world_move:
+            raise TurnRejected("Submit a typed world consequence for this move")
         return _resolve_consequence(state, pending, operation, self)
 
     def _start(self, state: CampaignState, operation: StartAction) -> tuple[CampaignState, TurnView]:
         if state.pending is not None or state.quest_pending is not None or state.threshold_pending is not None:
             raise TurnRejected("Resolve the pending action before starting another")
         proposal = operation.proposal
+        if state.world:
+            if state.world.oracle:
+                raise TurnRejected("Resolve the outstanding oracle before starting another action")
+            if isinstance(proposal, WorldQuest):
+                return _quest_view(*start_world_quest(state, operation.action_id, proposal, self._dice_source))
+            if isinstance(proposal, WorldMove):
+                return _start_world_move(state, operation.action_id, proposal, self)
+            return _start_world_interaction(state, operation)
+        if isinstance(proposal, (WorldQuest, WorldMove, WorldObserve, Travel, Interact, AskWorld, GenerateScene)):
+            raise TurnRejected("This save uses the legacy fixture interface")
         if isinstance(proposal, FaceThreshold):
             return _threshold_view(*start_direct(state, operation.action_id, proposal, self._dice_source))
         if isinstance(proposal, (SwearVow, QuestInteraction, ReachMilestone, FulfillVow, ForsakeVow)):
@@ -259,7 +293,7 @@ def _view(
                else quest.stage if quest else investigation.stage if investigation else "observed"),
         threshold=threshold, character_status=state.character.status, ending=state.character.ending,
         quest=quest, vows=state.vows, quests_legacy=state.quests_legacy,
-        momentum=state.character.momentum.current, research_access=state.research_access,
+        momentum=state.character.momentum.current, research_access=None if state.world else state.research_access,
         investigation=investigation, hatch_access=state.hatch_access,
         supply=state.character.conditions.supply, active_track=state.active_track,
         health=state.character.conditions.health, spirit=state.character.conditions.spirit,
@@ -269,7 +303,7 @@ def _view(
             *((GEAR_ITEM,) if state.adventure_site and state.adventure_site.item == "owned" else ()),
         ),
         adventure_site=state.adventure_site, next_roll_add=state.next_roll_add,
-        assets=state.character.assets,
+        assets=state.character.assets, world=project(state.world) if state.world else None,
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
@@ -308,12 +342,13 @@ def _finalized_investigation(
     action_id: str, roll: MomentumRoll, burn_choice: bool | None,
     move_id: str, approach: FaceDanger | None, recovery: Recovery | None = None,
     adventure: Adventure | None = None, tech: TechResolution | None = None,
+    world_move: WorldResolution | None = None,
 ) -> Investigation:
     final = finalize_momentum_roll(roll, burn=burn_choice is True)
     return Investigation(
         action_id=action_id, stage="awaiting_consequence", roll=roll,
         burn_choice=burn_choice, final=final, obligation=obligation_for(final, move_id),
-        move_id=move_id, approach=approach, recovery=recovery, adventure=adventure, tech=tech,
+        move_id=move_id, approach=approach, recovery=recovery, adventure=adventure, tech=tech, world_move=world_move,
     )
 
 
@@ -321,10 +356,12 @@ def _finalize(
     state: CampaignState, pending: Investigation, *, burn_choice: bool | None
 ) -> tuple[CampaignState, TurnView]:
     investigation = _finalized_investigation(
-        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery, pending.adventure, pending.tech,
+        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery, pending.adventure, pending.tech, pending.world_move,
     )
     character = state.character.model_copy(update={"momentum": investigation.final.momentum})
     state = state.model_copy(update={"character": character})
+    if investigation.world_move:
+        return _advance_world_roll(state, investigation)
     if investigation.recovery:
         return _advance_recovery(state, investigation)
     if investigation.adventure:
@@ -835,6 +872,204 @@ def _choose_tech(
     return _finalize(state, pending, burn_choice=None)
 
 
+def _world_view(state: CampaignState, action_id: str) -> tuple[CampaignState, TurnView]:
+    oracle = state.world.oracle
+    stage = ("oracle_drawn" if oracle.roll else "oracle_question") if oracle else "world"
+    return state, _view(state, action_id).model_copy(update={"stage": stage})
+
+
+def _start_world_interaction(state: CampaignState, operation: StartAction) -> tuple[CampaignState, TurnView]:
+    world, action_id, proposal = state.world, operation.action_id, operation.proposal
+    match proposal:
+        case WorldObserve():
+            world = observe(world, action_id, proposal.target_id)
+        case GenerateScene():
+            world = generate(world, proposal, action_id)
+        case Travel():
+            world = travel(world, proposal, action_id)
+        case Interact():
+            world = interact(world, proposal, action_id)
+        case AskWorld():
+            question = next((question for question in world.questions if question.question_id == proposal.question_id), None)
+            if question is None or question.question_id in world.resolved_questions:
+                raise TurnRejected("The oracle requires an unresolved question")
+            target = world.get(question.target_id)
+            if target.hidden or not accessible(world, target):
+                raise TurnRejected("This question is unavailable here")
+            oracle_id = question.table_id or f"starforged/oracles/moves/ask_the_oracle/{question.odds.value}"
+            world = world.model_copy(update={"oracle": OracleCheckpoint(
+                question=question, action_id=action_id, oracle_id=oracle_id,
+            )})
+        case _:
+            raise TurnRejected("Only world proposals can act on this campaign")
+    return _world_view(state.model_copy(update={"world": world}), action_id)
+
+
+def _continue_oracle(
+    state: CampaignState, operation: DrawWorldOracle | InterpretWorldOracle, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    world = state.world
+    oracle = world.oracle
+    question = oracle.question
+    if oracle.action_id != operation.action_id:
+        raise TurnRejected("Use the outstanding oracle action ID")
+    if isinstance(operation, DrawWorldOracle):
+        if oracle.roll is not None:
+            raise TurnRejected("The oracle has already answered")
+        if question.odds is not None:
+            roll = roll_percentile(dice_source=engine._dice_source)
+            answer = resolve_yes_no(question.odds, roll).answer
+        else:
+            if engine._reference is None:
+                raise TurnRejected("Load the pinned data before drawing this core table")
+            result = roll_core_oracle(engine._reference, question.table_id, dice_source=engine._dice_source)
+            roll, answer = result.roll, result.row["text"]
+        world = world.model_copy(update={"oracle": oracle.model_copy(update={"roll": roll, "answer": answer})})
+    else:
+        if oracle.roll is None:
+            raise TurnRejected("Draw the oracle before interpreting it")
+        if (question.odds is None) != (operation.interpretation is not None):
+            raise TurnRejected("Only open core prompts require a factual interpretation")
+        value = operation.interpretation if question.odds is None else oracle.answer == "yes"
+        target = world.get(question.target_id)
+        if target.value(question.property_key) is not None:
+            raise TurnRejected("An established fact cannot be changed by an oracle")
+        world = property_change(world, target, question.property_key, value, operation.action_id).model_copy(update={
+            "oracle": None, "resolved_questions": (*world.resolved_questions, question.question_id),
+        })
+    return _world_view(state.model_copy(update={"world": world}), operation.action_id)
+
+
+def _start_world_move(
+    state: CampaignState, action_id: str, proposal: WorldMove, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    world, stat = authorize_move(state.world, proposal)
+    base = state.character.conditions.supply if stat == "supply" else getattr(state.character, stat)
+    state, roll = ordinary_roll(state.model_copy(update={"world": world}), base, engine._dice_source, preparation=proposal)
+    move = WorldResolution(proposal=proposal, base=base)
+    if roll.tech_add and roll.outcome == "weak_hit":
+        return _pending_view(state, Investigation(
+            action_id=action_id, move_id=proposal.move_id, stage="awaiting_tech", roll=roll, world_move=move,
+            tech=TechResolution(initial=roll, initial_revision=state.revision),
+        ))
+    if roll.burn_preview:
+        return _pending_view(state, Investigation(
+            action_id=action_id, move_id=proposal.move_id, stage="awaiting_burn", roll=roll, world_move=move,
+        ))
+    return _advance_world_roll(state, _finalized_investigation(
+        action_id, roll, None, proposal.move_id, None, world_move=move,
+    ))
+
+
+def _world_reward(
+    state: CampaignState, pending: Investigation, *, momentum: int = 0, earn_add: bool = False,
+) -> tuple[CampaignState, Investigation]:
+    state, _ = _grant(state, pending, momentum=momentum, earn_add=earn_add)
+    return state, pending.model_copy(update={"world_reward": state.character.momentum})
+
+
+def _world_choice(
+    state: CampaignState, pending: Investigation, choices: tuple[str, ...],
+) -> tuple[CampaignState, TurnView]:
+    return _pending_view(state, pending.model_copy(update={
+        "stage": "awaiting_adventure", "world_move": pending.world_move.model_copy(update={"choices": choices}),
+    }))
+
+
+def _advance_world_roll(state: CampaignState, pending: Investigation) -> tuple[CampaignState, TurnView]:
+    if pending.move_id != CHECK_GEAR:
+        return _pending_view(state, pending)
+    outcome = pending.final.outcome
+    world = gear_result(state.world, pending.world_move.proposal.target_id,
+                        hit=outcome != "miss", source=pending.action_id)
+    state = state.model_copy(update={"world": world})
+    if outcome == "miss":
+        return _pending_view(state, pending)
+    if outcome == "strong_hit":
+        return _complete(*_world_reward(state, pending, momentum=1))
+    return _world_choice(state, pending, ("sacrifice_resources", "lose_momentum"))
+
+
+def _resolve_world_move(
+    state: CampaignState, pending: Investigation, operation: ResolveWorldMove, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    move = pending.world_move
+    if move is None or pending.stage != "awaiting_consequence" or operation.target_id != move.proposal.target_id:
+        raise TurnRejected("Consequence must address the recorded world move and target")
+    outcome = pending.final.outcome
+    miss = outcome == "miss"
+    expected = "setback" if miss else {
+        SECURE_ADVANTAGE: "prepare", COMPEL: "agree" if outcome == "strong_hit" else "counteroffer",
+        GATHER_INFORMATION: "discover", FACE_DANGER: "stabilize",
+    }[pending.move_id]
+    if operation.effect != expected:
+        raise TurnRejected("Proposed effect does not match the stored outcome")
+    cost = operation.cost
+    required_cost = outcome == "weak_hit" and pending.move_id == FACE_DANGER
+    if (required_cost and (cost is None or cost.amount != 1)
+        or (cost and (cost.amount > 3 or not (miss or required_cost or (
+            outcome == "weak_hit" and pending.move_id == GATHER_INFORMATION
+        )) or (cost.progress_track_id and state.payment_track(cost.progress_track_id) is None)))):
+        raise TurnRejected("Cost is not authorized by this outcome")
+    world = state.world
+    if pending.move_id != CHECK_GEAR:
+        world = outcome_effect(world, move.proposal, operation.effect, pending.action_id)
+    complication = None
+    if pending.move_id == CHECK_GEAR:
+        complication = "Searching the pouch delays you and confirms the equipment is absent."
+    elif expected == "discover" and outcome == "weak_hit" and not cost:
+        complication = "You locate the record, but the incomplete index leaves its wider context uncertain."
+    move = move.model_copy(update={"consequence": complication})
+    state = state.model_copy(update={"world": world})
+    pending = pending.model_copy(update={"world_move": move})
+    if not miss and pending.move_id == SECURE_ADVANTAGE:
+        if outcome == "strong_hit":
+            return _complete(*_world_reward(state, pending, momentum=2, earn_add=True))
+        return _world_choice(state, pending, ("momentum", "next_roll_add"))
+    if not miss and pending.move_id == COMPEL:
+        state, pending = _world_reward(state, pending, momentum=1)
+        if outcome == "weak_hit":
+            move = move.model_copy(update={"counteroffer": "Acknowledge the station crew before access is granted."})
+            return _world_choice(state, pending.model_copy(update={"world_move": move}), ("accept", "decline"))
+    if cost is None:
+        return _complete(state, pending)
+    source = pending.required_fate_move or pending.move_id
+    if cost.move_id in {ENDURE_HARM, ENDURE_STRESS}:
+        return _begin_suffer(state, pending, cost, source, engine)
+    return _start_cost(state, pending, cost, (), engine,
+                       step_id=f"{pending.action_id}/cost", source_id=source)
+
+
+def _choose_world(
+    state: CampaignState, pending: Investigation, operation: ChooseAdventure, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    move = pending.world_move
+    choice = operation.choice
+    if pending.stage != "awaiting_adventure" or choice not in move.choices:
+        raise TurnRejected("Choose an offered world move option")
+    pending = pending.model_copy(update={"stage": "awaiting_consequence", "world_move": move.model_copy(
+        update={"choices": (), "selected": choice},
+    )})
+    if pending.move_id == SECURE_ADVANTAGE:
+        return _complete(*_world_reward(state, pending, momentum=2 if choice == "momentum" else 0,
+                                        earn_add=choice == "next_roll_add"))
+    if pending.move_id == COMPEL:
+        if choice == "accept":
+            world = property_change(state.world, state.world.get(move.proposal.target_id),
+                                    "crew_acknowledged", True, pending.action_id)
+            world = outcome_effect(world, move.proposal, "agree", pending.action_id)
+            state = state.model_copy(update={"world": world})
+        return _complete(state, pending)
+    cost = SufferCost(move_id=LOSE_MOMENTUM if choice == "lose_momentum" else SACRIFICE_RESOURCES,
+                      amount=2 if choice == "lose_momentum" else 1)
+    if choice == "lose_momentum":
+        pending = pending.model_copy(update={"world_move": pending.world_move.model_copy(
+            update={"consequence": "Freeing the item from its packing takes extra time."},
+        )})
+    return _start_cost(state, pending, cost, (), engine,
+                       step_id=f"{pending.action_id}/cost", source_id=CHECK_GEAR)
+
+
 def _start_adventure(
     state: CampaignState, action_id: str, proposal: AdventureProposal, engine: GameplayController,
 ) -> tuple[CampaignState, TurnView]:
@@ -890,15 +1125,21 @@ def _start_adventure(
     ))
 
 
+def _grant(
+    state: CampaignState, pending: Investigation, *, momentum: int, earn_add: bool,
+) -> tuple[CampaignState, NextRollAdd | None]:
+    source = NextRollAdd(pending.action_id, state.revision) if earn_add else None
+    character = state.character.model_copy(update={"momentum": state.character.momentum.gain(momentum).momentum})
+    return state.model_copy(update={"character": character, "next_roll_add": source or state.next_roll_add}), source
+
+
 def _adventure_effect(
     state: CampaignState, pending: Investigation, *, momentum: int = 0, earn_add: bool = False,
     **changes: object,
 ) -> tuple[CampaignState, Investigation]:
-    source = NextRollAdd(pending.action_id, state.revision) if earn_add else None
-    character = state.character.model_copy(update={"momentum": state.character.momentum.gain(momentum).momentum})
-    state = state.model_copy(update={"character": character, "next_roll_add": source or state.next_roll_add})
+    state, source = _grant(state, pending, momentum=momentum, earn_add=earn_add)
     adventure = pending.adventure.model_copy(update={
-        **changes, "momentum": character.momentum, "earned_add": source,
+        **changes, "momentum": state.character.momentum, "earned_add": source,
     })
     return state, pending.model_copy(update={"adventure": adventure})
 

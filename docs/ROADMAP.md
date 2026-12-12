@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-015 — First executable asset: Tech](tasks/SF-015.md). After acceptance, transition to persistent world representation and scripted free-form action adjudication. Follow the approved F2 constraints for stable entity IDs, progressive generation, dynamic object granularity, knowledge separation and engine authority. Then integrate live AI and the minimal playable interface.
+Current task: [SF-016 — Persistent world and generalized scripted gameplay](tasks/SF-016.md). After acceptance, select a live provider through the neutral interface, evaluate generation and unexpected player intents, and connect the minimal browser gameplay. Broader mechanics remain deferred unless first playtesting identifies a concrete blocker.

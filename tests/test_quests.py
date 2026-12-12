@@ -349,7 +349,7 @@ def test_v4_snapshot_pending_roll_and_receipt_preserved(tmp_path):
     assert q.store.load().pending.roll.original.challenge_dice == (1, 2)
     q.engine.submit(q.continuation(ResolveConsequence, fact_ids=("archive_index",)))
     with sqlite3.connect(q.store.path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
         assert db.execute("SELECT event FROM turn_log WHERE revision = 1").fetchone()[0] == legacy
 
 

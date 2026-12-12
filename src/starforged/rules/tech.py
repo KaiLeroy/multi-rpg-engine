@@ -10,6 +10,6 @@ TECH_START = "starforged/assets/path/tech/abilities/0"
 @dataclass(frozen=True, slots=True)
 class TechAdd:
     ability_id: Literal["starforged/assets/path/tech/abilities/0"]
-    target_id: Literal["maintenance_console"]
+    target_id: str
     method: Literal["configure"]
     amount: Literal[1, 2]

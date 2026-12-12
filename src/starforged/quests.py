@@ -7,6 +7,7 @@ from .rules.action_roll import _validate_integer
 from .rules.conditions import Impact
 from .rules.momentum import finalize_momentum_roll
 from .rules.progress import ProgressTrack, Rank, roll_progress
+from .world import WorldQuest
 from .turn import (
     CampaignState, ChooseBurn, ChooseQuest, ForsakeVow, FulfillVow, QuestCheckpoint,
     QuestChoice, QuestInteraction, QuestProposal, QuestReward, QuestsLegacy, ReachMilestone,
@@ -108,7 +109,13 @@ def _finalize_oath(
     assert roll is not None
     result = finalize_momentum_roll(roll, burn=burn)
     status = "entry_obstacle" if result.outcome == "miss" else "active"
-    if vow.burden:
+    if state.world is not None:
+        context = {
+            "strong_hit": "The station records offer a lead.",
+            "weak_hit": "The research is somewhere aboard, but the route is uncertain.",
+            "miss": "Establish a reliable lead in the station records before the quest can begin.",
+        }[result.outcome]
+    elif vow.burden:
         context = {
             "strong_hit": ("The isolation bay is your next lead." if vow.burden == Impact.DOOMED
                            else "The transmission archive is your next lead."),
@@ -247,6 +254,48 @@ def start_quest(
             next(reversed(_THRESHOLD_ACHIEVEMENTS[vow.burden])) if vow.burden else "recover_backup")
     if goal not in vow.achievements or not vow.retry_ready:
         raise TurnRejected("Completion requires the recovered copy and a changed situation after recommitting")
+    return _fulfill(state, vow, checkpoint, dice)
+
+
+def start_world_quest(
+    state: CampaignState, action_id: str, proposal: WorldQuest, dice: _Dice,
+) -> tuple[CampaignState, QuestCheckpoint]:
+    world = state.world
+    objective = world.objective
+    checkpoint = _checkpoint(action_id, objective.vow_id)
+    if proposal.intent == "swear":
+        if any(vow.vow_id == objective.vow_id for vow in state.vows):
+            raise TurnRejected("The station vow already has a record")
+        return _oath(state, Vow(vow_id=objective.vow_id, promise=objective.promise,
+                                status="awaiting_oath", track=ProgressTrack(Rank.DANGEROUS)), checkpoint, dice)
+    vow = _vow(state, objective.vow_id)
+    if proposal.intent == "clear_entry":
+        if vow.status != "entry_obstacle" or proposal.evidence_id not in world.evidence:
+            raise TurnRejected("Clear the oath obstacle with an established lead")
+        state = _edit(state, vow, status="active", achievements=(*vow.achievements, proposal.evidence_id))
+        return state, _finish(checkpoint, context="The established lead clears the initial obstacle.")
+    if proposal.intent == "forsake":
+        return _offer_forsake(state, checkpoint, vow)
+    if vow.status != "active":
+        raise TurnRejected("The world vow must be active")
+    if proposal.intent == "milestone":
+        achievement = proposal.evidence_id
+        if achievement not in world.evidence or achievement in (*vow.milestones, *vow.achievements):
+            raise TurnRejected("A milestone requires new, relevant and committed evidence")
+        mark = vow.track.mark()
+        state = _edit(
+            state, vow, track=mark.track, milestones=(*vow.milestones, achievement),
+            retry_ready=vow.retry_ready or achievement not in vow.recommit_evidence,
+        )
+        return state, _finish(checkpoint, achievement_id=achievement, milestone=mark)
+    if world.get(objective.item_id).holder != world.character_id or not vow.retry_ready:
+        raise TurnRejected("Completion requires the recovered objective and a justified attempt")
+    return _fulfill(state, vow, checkpoint, dice)
+
+
+def _fulfill(
+    state: CampaignState, vow: Vow, checkpoint: QuestCheckpoint, dice: _Dice,
+) -> tuple[CampaignState, QuestCheckpoint]:
     result = roll_progress(vow.track, dice_source=dice)
     checkpoint = checkpoint.model_copy(update={"progress_roll": result})
     if result.outcome != "miss" and vow.burden:
@@ -259,7 +308,11 @@ def start_quest(
                    if vow.vow_id == _RESEARCH else "The backup is secure, but its former custodian disputes the verification.")
         if vow.burden:
             context = "The immediate danger is averted, but the evidence points to a second station at risk."
-        follow_up: QuestChoice = "swear_follow_up" if vow.vow_id == _RESEARCH else "defer_new_oath"
+        if state.world is not None:
+            context = "The copy is recovered, but its final segment needs independent verification."
+        follow_up: QuestChoice = (
+            "swear_follow_up" if state.world is None and vow.vow_id == _RESEARCH else "defer_new_oath"
+        )
         choices = (follow_up, "decline_follow_up")
         return _edit(state, vow, status="fulfilled"), checkpoint.model_copy(update={
             "stage": "weak_choice", "context": context, "choices": choices,
@@ -332,7 +385,8 @@ def continue_quest(
     rank = list(Rank)[min(list(Rank).index(before.rank) + 1, len(Rank) - 1)]
     removed = min(boxes, before.complete_boxes)
     after = ProgressTrack(rank, before.ticks - 4 * removed)
-    state = _edit(state, vow, track=after, retries=vow.retries + 1, retry_ready=False)
+    state = _edit(state, vow, track=after, retries=vow.retries + 1, retry_ready=False,
+                  recommit_evidence=state.world.evidence if state.world else ())
     return state, _finish(checkpoint, recommitment=Recommitment(
         dice=(first, second), before=before, after=after, boxes_removed=removed,
     ))
