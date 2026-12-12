@@ -109,7 +109,13 @@ def _finalize_oath(
     assert roll is not None
     result = finalize_momentum_roll(roll, burn=burn)
     status = "entry_obstacle" if result.outcome == "miss" else "active"
-    if state.world is not None:
+    if state.alpha:
+        context = {
+            "strong_hit": "Your oath is sworn and the next lead is clear.",
+            "weak_hit": "Your oath is sworn, but the path ahead is uncertain.",
+            "miss": "An immediate obstacle stands between you and this oath. Establish a lead before pursuing it.",
+        }[result.outcome]
+    elif state.world is not None:
         context = {
             "strong_hit": "The station records offer a lead.",
             "weak_hit": "The research is somewhere aboard, but the route is uncertain.",
@@ -262,6 +268,38 @@ def start_world_quest(
 ) -> tuple[CampaignState, QuestCheckpoint]:
     world = state.world
     objective = world.objective
+    if state.alpha:
+        if proposal.intent == "swear":
+            if not proposal.promise or not proposal.rank or proposal.vow_id:
+                raise TurnRejected("An independent oath needs the player's promise and a suggested official rank")
+            vow_id = f"{action_id}/vow"
+            if any(vow.promise.casefold() == proposal.promise.casefold() and vow.status in {"active", "entry_obstacle"}
+                   for vow in state.vows):
+                raise TurnRejected("That promise already has an open vow")
+            return _oath(state, Vow(vow_id=vow_id, promise=proposal.promise, status="awaiting_oath",
+                                    track=ProgressTrack(Rank(proposal.rank))), _checkpoint(action_id, vow_id), dice)
+        if not proposal.vow_id:
+            raise TurnRejected("Select the vow that this accomplishment advances")
+        vow = _vow(state, proposal.vow_id)
+        checkpoint = _checkpoint(action_id, vow.vow_id)
+        if proposal.intent == "forsake":
+            return _offer_forsake(state, checkpoint, vow)
+        proof = proposal.evidence_id
+        if not proof or proof not in world.evidence:
+            raise TurnRejected("This vow needs a relevant, committed accomplishment")
+        if proposal.intent == "clear_entry" and vow.status == "entry_obstacle" and proof not in vow.achievements:
+            state = _edit(state, vow, status="active", achievements=(*vow.achievements, proof))
+            return state, _finish(checkpoint, context="The established lead clears the oath obstacle.")
+        if vow.status != "active":
+            raise TurnRejected("The selected vow is not active")
+        if proposal.intent == "milestone" and proof not in (*vow.milestones, *vow.achievements):
+            mark = vow.track.mark()
+            return _edit(state, vow, track=mark.track, milestones=(*vow.milestones, proof),
+                         retry_ready=vow.retry_ready or proof not in vow.recommit_evidence), _finish(
+                             checkpoint, achievement_id=proof, milestone=mark)
+        if proposal.intent == "fulfill" and vow.retry_ready and proof in vow.milestones:
+            return _fulfill(state, vow, checkpoint, dice)
+        raise TurnRejected("Fulfillment needs a recorded milestone and renewed grounds after recommitting")
     checkpoint = _checkpoint(action_id, objective.vow_id)
     if proposal.intent == "swear":
         if any(vow.vow_id == objective.vow_id for vow in state.vows):
@@ -308,7 +346,9 @@ def _fulfill(
                    if vow.vow_id == _RESEARCH else "The backup is secure, but its former custodian disputes the verification.")
         if vow.burden:
             context = "The immediate danger is averted, but the evidence points to a second station at risk."
-        if state.world is not None:
+        if state.alpha:
+            context = "The vow is fulfilled, but the outcome leaves a new obstacle or unforeseen obligation."
+        elif state.world is not None:
             context = "The copy is recovered, but its final segment needs independent verification."
         follow_up: QuestChoice = (
             "swear_follow_up" if state.world is None and vow.vow_id == _RESEARCH else "defer_new_oath"
@@ -320,7 +360,8 @@ def _fulfill(
     return state, checkpoint.model_copy(update={
         "stage": "miss_choice",
         "context": ("The emergency link fails before the confirmation is received."
-                    if vow.burden else "A checksum discrepancy undermines the recovered copy's reliability."),
+                    if vow.burden else "The quest's success is called into question." if state.alpha
+                    else "A checksum discrepancy undermines the recovered copy's reliability."),
         "choices": ("recommit", "forsake"),
     })
 
@@ -363,7 +404,8 @@ def continue_quest(
     if choice == "reputation_suffers":
         state = _edit(state, vow, forsake_consequence="reputation_suffers")
         return state, _finish(
-            checkpoint, consequence="Word of the abandoned promise damages your reputation with the lab crew.",
+            checkpoint, consequence=("The abandoned promise damages your reputation." if state.alpha
+                                     else "Word of the abandoned promise damages your reputation with the lab crew."),
         )
     if choice == "test_relationship":
         state = _edit(state, vow, forsake_consequence="test_relationship_pending")

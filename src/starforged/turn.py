@@ -17,7 +17,9 @@ from .rules.momentum import (
 )
 from .rules.progress import ProgressChange, ProgressRollResult, ProgressTrack, Rank
 from .rules.tech import TECH_START
+from .alpha_state import AlphaState, AlphaCheckpoint
 from .world import (
+    AlphaAction, SeedScene,
     AskWorld, Deal, GenerateScene, Interact, Travel, WorldPlan, WorldDelta, WorldMove, WorldObserve,
     WorldQuest, WorldResolution, WorldState, WorldView, eligible_tech,
 )
@@ -95,8 +97,15 @@ class CharacterEnding(TurnRecord):
 
 
 class AssetOwnership(TurnRecord):
-    asset_id: Literal["starforged/assets/path/tech"]
-    enabled_abilities: tuple[Literal["starforged/assets/path/tech/abilities/0"]]
+    asset_id: Identifier
+    enabled_abilities: tuple[Identifier, ...]
+
+    @model_validator(mode="after")
+    def check_abilities(self):
+        if (len(set(self.enabled_abilities)) != len(self.enabled_abilities)
+            or any(not ability.startswith(self.asset_id + "/abilities/") for ability in self.enabled_abilities)):
+            raise ValueError("Enabled abilities must uniquely belong to the owned asset")
+        return self
 
 
 class Character(TurnRecord):
@@ -445,7 +454,7 @@ class StartAction(Operation):
     kind: Literal["start"] = "start"
     proposal: Annotated[Observe | Investigate | FaceDanger | Recover | SwearVow | QuestInteraction
                         | ReachMilestone | FulfillVow | ForsakeVow | FaceThreshold | SecureAdvantage | Compel | CheckGear | GenerateScene | Interact | Travel
-                        | WorldMove | WorldObserve | AskWorld | WorldQuest | WorldPlan, Field(discriminator="kind")]
+                        | WorldMove | WorldObserve | AskWorld | WorldQuest | WorldPlan | AlphaAction | SeedScene, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -947,6 +956,7 @@ class CampaignState(TurnRecord):
     next_roll_add: NextRollAdd | None = None
     adventure_site: AdventureSite | None = None
     world: WorldState | None = None
+    alpha: AlphaState | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def payment_track(self, track_id: str) -> ActiveTrack | None:
         if self.vows:
@@ -957,6 +967,8 @@ class CampaignState(TurnRecord):
 
     @model_validator(mode="after")
     def check_state(self) -> "CampaignState":
+        if self.alpha and (self.world is None or self.world.objective):
+            raise ValueError("An open campaign needs its own world")
         if self.world and (self.world.character_id != self.character.character_id
                            or self.adventure_site is not None or self.recovery_site is not None
                            or (self.world.oracle and (self.pending or self.quest_pending or self.threshold_pending))):
@@ -1122,6 +1134,7 @@ class TurnView(TurnRecord):
     character_status: Literal["active", "dead", "lost"] = "active"
     assets: tuple[AssetOwnership, ...] = ()
     world: WorldView | None = None
+    alpha_checkpoint: AlphaCheckpoint | None = Field(default=None, exclude_if=lambda value: value is None)
     next_roll_add: NextRollAdd | None = None
     adventure_site: AdventureSite | None = None
     ending: CharacterEnding | None = None

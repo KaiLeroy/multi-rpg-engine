@@ -73,3 +73,25 @@ The scripted world applies ordinary no-roll interactions when success is certain
 SF-017 integrates the existing official move, cost, Tech, oracle and quest procedures into browser sessions. Reusable plans act on established properties, supported physical relations and local targets. Plans grant no numeric bonuses. Qualifying electronic configurations can use the same mandatory Tech add and optional reroll with contextual evidence. Contextual outcome plans and counteroffers remain tied to the accepted roll and recorded player choice.
 
 Dynamic questions use the existing yes/no odds or core tables and cannot replace a populated canonical slot. Known-inventory checks still use Check Your Gear. Dedicated Pay the Price random-table execution remains excluded. Simulated provider routes verify engine behavior, while real-provider plausibility, creative usefulness and live oath-to-ending play remain to be assessed. No new official mechanics were verified or added.
+
+
+## SF-022 open campaign branch inventory
+
+The pinned Datasworn text supports the composed branches below. This task did not independently compare those branches against the private December 2025 rulebook. Source retrieval and engine validation do not establish that provider judgments about fictional applicability are correct.
+
+| Source family | Tested or executable open branches | Remaining gaps |
+| --- | --- | --- |
+| `starforged/moves/adventure/*`, `starforged/assets/path/tech/abilities/0` | Existing native handlers when their specific structural grounds apply. Tech can modify an eligible configured device move. | Broader Compel leverage and general investigative target support. Native fixture coverage remains separate. |
+| `starforged/moves/quest/*` | Independent oath identity and rank, committed evidence milestones, fulfillment using tracked progress, earned quests XP, existing renunciation and recommit choices. | Independent weak-hit follow-up oath award, contextual relationship and stress consequences. Relevance of evidence is experimental. |
+| `starforged/moves/exploration/{undertake_an_expedition,explore_a_waypoint,finish_an_expedition}` | Strong-hit travel and ranked progress, selected waypoint choices, strong finish and discoveries reward. `starforged/assets/path/explorer/abilities/0` supports its corresponding momentum and finish bonuses. | Full split suffer choices, discovery/chaos branches, weak and miss finish follow-ups. |
+| `starforged/moves/combat/{enter_the_fray,strike,clash,take_decisive_action}` | Personal combat rank, control, strong and weak strike/clash progress, regular and bad-spot outcome calculation, strong ending. | Multi-objective, vehicle combat, Gain Ground and other combat moves, full decisive costs and defeat continuation. |
+| `starforged/moves/connection/{make_a_connection,develop_your_relationship,forge_a_bond}` | Strong connection and role, committed gift to that connection, strong bond with choice and ranked legacy reward. | Bond assistance on other moves, request and recommit branches, bonds legacy on a later relationship roll, complex relationship tests. |
+| `starforged/moves/recover/{heal,hearten,resupply}` | Personal self-treatment, comfort, supply replenishment, supported personal impact clearing and Heal weak-hit choice. | Companions, Sojourn, item-specific Resupply, full follow-up consequences. |
+| `starforged/moves/legacy/advance` | Authoritative experience spending for selected published paths and Explorer ability 1 inspiration. | Full acquisition eligibility, vehicles, companions, modules and remaining upgrades. |
+| `starforged/assets/path/weapon_master/abilities/0`, `starforged/assets/path/scavenger/abilities/0` | Experimental trigger selection from cited, owned ability and contextual grounds; fixed +1 and on-hit momentum through the shared roll. | Weapon Master's Gain Ground option and Scavenger's unique discovery continuation. |
+| Setup, truths, `starforged/oracles/*` | All 14 truth categories, named save, configurable stats, paths and Starship, source-rolled launch and local scenes, applicable single-row tables. | Full rulebook setup, broadly scripted consequences of truth choices, automatic nested table substitutions and multi-roll orchestration. |
+
+Unlisted records remain browseable as reference. The dedicated Pay the Price random table stays excluded. Contextual setbacks are limited to validated adverse world changes.
+
+
+Catalogue scan of the 261 imported abilities found 140 mentions of momentum, 139 roll modifier patterns, 71 condition or vehicle-meter mentions, 61 reroll mentions, and 34 progress mark/clear mentions. Counts overlap and are text heuristics. They identify common operation families without implying that any matching ability is executable.

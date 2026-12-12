@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-020 implementation pending review | Next gate: resume the saved live OpenRouter playtest.
+Date: 2026-12-12 | Phase: SF-022 draft implementation | Next gate: open campaign playtest and unresolved branch review.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -101,3 +101,10 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-019 merged at `2a2c895`. SF-020 preserves previously saved limits until explicitly cleared and omits the output budget by default. The connection probe and gameplay use the same transport policy.
 - The complete returned catalogue can be searched without changing the selected ID or route. A read-only progress view shows the active input and actual provider phase. Campaign work remains serialized, and retries resume the existing input journal.
 - Automated inference uses fake providers. Remote cancellation, authenticated OpenRouter inference and live gameplay remain unverified. A browser disconnect leaves the server request running.
+
+
+## SF-022 review
+
+Merged SF-020 at `81927df` is the baseline. The F4/F8 revision prioritizes open play and bounded source-linked experimental interpretation. No SF-021 branch was available in the configured remote.
+
+Open saves have separate creation and storage. The controller retains authoritative rolls, typed continuations and campaign receipts. A staged scene persists oracle dice before asking the provider for fiction. The alpha includes working branches across exploration, combat, connections, recovery, vows and experience spending. See the coverage inventory for branch limits. Character setup from the private rulebook remains provisional. Live OpenRouter play and acceptance remain open.

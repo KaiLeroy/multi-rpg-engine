@@ -123,6 +123,22 @@ class ReferenceRepository:
             record for record in self._index.values() if record.get("type") == "oracle_rollable"
         )
 
+    def truths(self) -> tuple[Record, ...]:
+        return tuple(self._root["truths"].values())
+
+    def percentile_row(self, table_id: str, roll: int) -> Record:
+        """Read a single unambiguous imported row, retaining columns and references."""
+        table = self.get(table_id, expected_type="oracle_rollable")
+        if table.get("dice") != "1d100" or type(roll) is not int or not 1 <= roll <= 100:
+            raise ValueError("Expected an imported 1d100 table and a percentile result")
+        if table_id.startswith("starforged/oracles/moves/pay_the_price"):
+            raise ValueError("The dedicated Pay the Price table is outside campaign scope")
+        matches = [row for row in table.get("rows", ()) if type(row.get("min")) is int
+                   and type(row.get("max")) is int and row["min"] <= roll <= row["max"]]
+        if len(matches) != 1 or not isinstance(matches[0].get("text"), str):
+            raise ValueError("This percentile outcome requires an unsupported table interpretation")
+        return matches[0]
+
     def oracle_row(self, table_id: str, roll: int) -> Record:
         table = self.get(table_id, expected_type="oracle_rollable")
         if table_id not in _CORE_ORACLE_IDS:

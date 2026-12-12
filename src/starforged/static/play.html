@@ -38,8 +38,28 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 </style>
 </head>
 <body><main>
-<header><div><p>Starforged</p><h1>The Silent Station</h1></div><div class="head-actions"><p id="provider">Checking mode…</p><button id="open-ai-settings" type="button">AI settings</button></div></header>
-<form id="open-form"><label for="campaign">Campaign</label><input id="campaign" required pattern="[a-z0-9][a-z0-9-]{0,47}" maxlength="48" value="silent-station" aria-describedby="campaign-help"><button class="primary">Start or resume</button><small id="campaign-help">A new name creates a separate save.</small></form>
+<header><div><p>Starforged</p><h1 id="play-title">Starforged campaigns</h1></div><div class="head-actions"><p id="provider">Checking mode…</p><button id="open-ai-settings" type="button">AI settings</button></div></header>
+<form id="open-form"><label for="campaign">Save name</label><input id="campaign" required pattern="[a-z0-9][a-z0-9-]{0,47}" maxlength="48" aria-describedby="campaign-help"><button class="primary">Resume</button><button type="button" id="new-campaign">New campaign</button><button type="button" id="demo-campaign">Silent Station demo</button><small id="campaign-help">Use lowercase letters, numbers and hyphens.</small></form>
+<dialog id="new-dialog" aria-labelledby="new-heading">
+<div class="settings-head"><h2 id="new-heading">New open campaign</h2><button id="close-new" type="button">Close</button></div>
+<p class="muted">Review the suggested truths and scores. Open play uses a configured live AI provider. Setup choices are provisional where the pinned data has no creation procedure.</p>
+<form id="new-form">
+<div class="settings-grid">
+<label>Character name<input id="new-name" required maxlength="500"></label>
+<label>Background<input id="new-background" required maxlength="500"></label>
+<label>Background vow<input id="background-vow" required maxlength="500"></label>
+<label>Starting vow<input id="starting-vow" required maxlength="500"></label>
+</div>
+<fieldset><legend>Starting scores</legend><div class="settings-grid" id="new-stats"></div></fieldset>
+<fieldset><legend>Choose three starting paths</legend><div id="new-assets"></div></fieldset>
+<details><summary>Forge truths</summary><div id="new-truths"></div></details>
+<button type="submit" class="primary" id="create-open">Create campaign</button>
+<p id="new-status" role="status"></p></form></dialog>
+<dialog id="rule-dialog" aria-labelledby="rule-heading"><div class="settings-head"><h2 id="rule-heading">Starforged reference</h2><button id="close-rules" type="button">Close</button></div>
+<label>Search moves, abilities, assets, truths and oracles<input id="rule-query" type="search"></label>
+<button id="search-rules" type="button">Search</button><p id="rule-count" role="status"></p><div id="rule-results"></div></dialog>
+<button type="button" id="browse-rules">Browse rules</button>
+<details id="open-sheet" hidden><summary>Character, sector and tracks</summary><p id="open-situation"></p><ul id="open-character"></ul><div id="open-abilities"></div><ul id="open-tracks"></ul><ul id="open-routes"></ul><p id="open-ruling"></p></details>
 <p id="status" role="status" aria-live="polite"></p>
 <p class="muted"><span id="processing-phase" role="status"></span> <span id="processing-elapsed"></span></p>
 <div id="play" hidden>
@@ -126,6 +146,26 @@ function items(container,values,empty){$(container).replaceChildren(...(values.l
 function render(){
   if(!current)return;
   $("play").hidden=false;const {view,journal,active_input}=current, world=view.world;
+  const alpha=view.alpha;
+  $("open-sheet").hidden=!alpha;
+  $("play-title").textContent=alpha?alpha.name+" · "+alpha.sector:"The Silent Station";
+  if(alpha){
+    $("open-situation").textContent=alpha.situation;
+    items("open-character",[alpha.background,...Object.entries(alpha.stats).map(([name,score])=>name+" "+score),
+      "Starship integrity "+alpha.vehicle,"Quest XP "+alpha.quests_xp+" · spent "+alpha.spent_xp],"");
+    items("open-tracks",alpha.tracks.map(track=>track.title+" · "+track.track.rank+" · "+track.track.ticks+"/40 · "+track.status),"No expedition, fight or connection");
+    items("open-routes",alpha.known_routes.map(route=>route.name),"No known routes");
+    $("open-abilities").replaceChildren(...(alpha.asset_sheet||[]).map(asset=>{
+      const card=node("details","");
+      card.append(node("summary",asset.name),...asset.abilities.map(ability=>node("p",
+        (ability.enabled?"Enabled":"Locked")+" · "+ability.coverage+" · "+ability.text)));
+      return card;
+    }));
+    const ruling=alpha.checkpoint;
+    $("open-ruling").textContent=ruling?
+      label(ruling.proposal.move_id.split("/").at(-1))+(ruling.outcome?" · "+label(ruling.outcome):"")+
+      (ruling.experimental?" · experimental ruling":"")+(ruling.unresolved?" · "+ruling.unresolved:""):"";
+  }
   const names=new Map(world.observations.map(e=>[e.entity_id,e.name]));
   $("location").textContent=names.get(world.location_id)||label(world.location_id);
   $("meters").replaceChildren(...["health","spirit","supply","momentum"].map(k=>node("div",label(k)+" "+(view.character[k]??"—"))));
@@ -140,14 +180,20 @@ function render(){
     return card;
   });
   const newest=view.move;
+  if(alpha?.checkpoint?.outcome){
+    const outcome=alpha.checkpoint;
+    entries.push(node("p",label(outcome.proposal.move_id.split("/").at(-1))+" · "+label(outcome.outcome)+
+      (outcome.experimental?" · experimental ruling":"")));
+  }
+  if(alpha?.checkpoint?.unresolved)entries.push(node("p",alpha.checkpoint.unresolved));
   if(newest||view.quest||world.oracle){
     const details=node("p",newest?label(newest.id.split("/").at(-1))+" · "+label(newest.outcome):
       world.oracle?"Oracle checkpoint":label(view.quest.stage));details.className="muted";entries.push(details);
   }
   world.testimony.forEach(t=>entries.push(node("p",(names.get(t.speaker)||"NPC")+": “"+t.statement+"”")));
-  $("journal").replaceChildren(...(entries.length?entries:[node("p","You are at the station’s arrival deck. Describe what you want to do.")]));
+  $("journal").replaceChildren(...(entries.length?entries:[node("p",alpha?alpha.situation+" Describe what you want to do.":"You are at the station’s arrival deck. Describe what you want to do.")]));
   $("journal").scrollTop=$("journal").scrollHeight;
-  $("debug").textContent=JSON.stringify({move:newest,quest:view.quest,oracle:world.oracle,revision:view.revision},null,2);
+  $("debug").textContent=JSON.stringify({move:newest,quest:view.quest,oracle:world.oracle,revision:view.revision,open_ruling:alpha?.checkpoint,oracle_draws:alpha?.oracle_draws},null,2);
   $("choices").replaceChildren(...(!active_input?view.choices.map(choice=>button(label(choice),()=>send(choice))):[]));
   $("retry-controls").replaceChildren(...(active_input?[button("Retry saved input",()=>recover("retry",active_input)),button("Set aside input",()=>recover("set-aside",active_input))]:
     !view.choices.length&&["awaiting_consequence","oracle_question","oracle_drawn","threshold_ready"].includes(view.stage)?
@@ -220,9 +266,88 @@ async function send(text){
 async function recover(operation,id){await work(()=>api(path()+"/"+operation+"/"+encodeURIComponent(id),{}),"Resuming saved checkpoint…",operation!=="set-aside")}
 $("open-form").addEventListener("submit",async e=>{
   e.preventDefault();if(writing())return;campaign=$("campaign").value.trim();
-  await work(()=>api(path()+"/start",{}),"Opening campaign…",false);if(current)confirmSave();
+  const opened=await work(()=>api(path()),"Opening campaign…",false);if(opened)confirmSave();
 });
 $("intent-form").addEventListener("submit",e=>{e.preventDefault();send($("intent").value.trim())});
+$("demo-campaign").onclick=async()=>{
+  if(writing())return;
+  campaign="silent-station-demo";$("campaign").value=campaign;
+  if(await work(()=>api(path()+"/start",{}),"Opening demo…",false))confirmSave();
+};
+let setupOptions;
+function selectOption(value,text){return new Option(text,value)}
+$("new-campaign").onclick=async()=>{
+  if(writing()||!$("campaign").reportValidity())return;
+  $("new-dialog").showModal();
+  $("create-open").disabled=true;
+  $("new-status").textContent="Loading the pinned setup reference…";
+  try{
+    setupOptions=await api("/api/alpha/setup");
+    $("new-stats").replaceChildren(...Object.entries(setupOptions.stats).map(([key,value])=>{
+      const row=node("label",key), input=document.createElement("select");
+      input.name=key;for(const score of [1,2,3]) input.add(selectOption(score,score));
+      input.value=value;row.append(input);return row;
+    }));
+    $("new-assets").replaceChildren(...setupOptions.assets.map((asset,index)=>{
+      const row=node("details",""), title=node("summary",asset.name), select=node("label"," Include this path");
+      const box=document.createElement("input");box.type="checkbox";box.value=asset.id;box.checked=index<3;
+      select.prepend(box);row.append(title,select,node("p",asset.abilities[0]));return row;
+    }));
+    $("new-truths").replaceChildren(...setupOptions.truths.map(truth=>{
+      const row=node("label",truth.name), option=document.createElement("select");
+      truth.options.forEach((text,index)=>option.add(selectOption(index,text)));
+      option.add(selectOption("custom","Write a custom fictional truth"));
+      const custom=document.createElement("input");custom.maxLength=500;custom.hidden=true;
+      option.value=truth.suggested;option.onchange=()=>{custom.hidden=option.value!=="custom";custom.required=!custom.hidden};
+      row.append(option,custom);return row;
+    }));
+    $("create-open").disabled=false;$("new-status").textContent="";
+  }catch(error){$("new-status").textContent=error.message}
+};
+$("close-new").onclick=()=>$("new-dialog").close();
+$("new-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const selected=[...$("new-assets").querySelectorAll("input:checked")].map(input=>input.value);
+  const stats=Object.fromEntries([...$("new-stats").querySelectorAll("select")].map(input=>[input.name,Number(input.value)]));
+  if(selected.length!==3||Object.values(stats).sort().join(",")!=="1,1,2,2,3"){
+    $("new-status").textContent="Choose three paths and assign 3, 2, 2, 1, 1 once each.";return;
+  }
+  const setup={name:$("new-name").value.trim(),background:$("new-background").value.trim(),
+    background_vow:$("background-vow").value.trim(),starting_vow:$("starting-vow").value.trim(),
+    truths:[...$("new-truths").querySelectorAll("label")].map((row,index)=>{
+      const value=row.querySelector("select").value, truth_id=setupOptions.truths[index].id;
+      return value==="custom"?{truth_id,custom:row.querySelector("input").value.trim()}:{truth_id,option:Number(value)};
+    }), assets:selected,stats};
+  $("create-open").disabled=true;
+  try{
+    const id=$("campaign").value.trim();
+    const response=await fetch("/api/alpha/"+encodeURIComponent(id),{method:"POST",headers:{
+      "Content-Type":"application/json","X-Starforged-Settings":"1"},body:JSON.stringify(setup)});
+    const data=await response.json();
+    if(!response.ok)throw Error(failureText(data.detail,"Setup could not be saved."));
+    campaign=id;current=data;confirmSave();$("new-dialog").close();render();
+    status(ready?"Campaign created. Describe your first action.":"Campaign saved. Configure live AI before play.");
+  }catch(error){$("new-status").textContent=error.message}
+  finally{$("create-open").disabled=false}
+});
+let ruleTicket=0;
+async function searchRules(){
+  const ticket=++ruleTicket;
+  $("rule-count").textContent="Searching…";
+  try{
+    const rows=await api("/api/alpha/rules?query="+encodeURIComponent($("rule-query").value));
+    if(ticket!==ruleTicket)return;
+    $("rule-count").textContent=rows.length+" entries";
+    $("rule-results").replaceChildren(...rows.map(row=>{
+      const card=node("details","");card.append(node("summary",row.name+" · "+row.coverage),
+        node("small",row.id),node("pre",row.text));return card;
+    }));
+  }catch(error){if(ticket===ruleTicket)$("rule-count").textContent=error.message}
+}
+$("browse-rules").onclick=()=>{$("rule-dialog").showModal();void searchRules()};
+$("search-rules").onclick=searchRules;
+$("rule-query").onkeydown=event=>{if(event.key==="Enter")void searchRules()};
+$("close-rules").onclick=()=>$("rule-dialog").close();
 async function refreshActive(){
   const config=await api("/api/play/config");ready=config.ready;
   const route=config.service==="openrouter"?(config.route
