@@ -189,7 +189,7 @@ def test_explicit_connection_probe_exact_openrouter_wire(local, monkeypatch, rou
     assert request.full_url == f"{OPENROUTER_URL}/chat/completions"
     body = json.loads(request.data)
     assert body.get("provider") == expected and "models" not in body
-    assert body["model"] == MODEL and body["max_completion_tokens"] == 2400
+    assert body["model"] == MODEL and "max_completion_tokens" not in body
     assert body.get("response_format", {}).get("type", "none") == format_
     assert body["messages"][1]["content"] == "{}" and KEY not in response.text
     assert local.post("/api/ai/test", headers=HEADERS, json={"revision": 0}).status_code == 409
@@ -325,6 +325,16 @@ def test_in_flight_config_is_immutable(local, monkeypatch):
         thread.start()
         try:
             assert entered.wait(10)
+            progress = local.get(root + "/progress")
+            assert progress.headers["Cache-Control"] == "no-store"
+            details = progress.json()["processing"]
+            assert details["input_id"] == "look" and details["phase"] == "generate" and details["elapsed_ms"] >= 0
+            assert local.get(root + "/progress", headers={"Host": "other.invalid"}).status_code == 403
+            assert local.post(root + "/retry/look", json={}).status_code == 409
+            assert local.post(root + "/set-aside/look", json={}).status_code == 409
+            assert local.post(root + "/input", json={
+                "input_id": "look", "expected_revision": 0, "text": "Look around",
+            }).status_code == 409
             assert save(local, custom | {"model": "after"}, 1).status_code == 200
         finally:
             release.set()
@@ -397,7 +407,7 @@ def test_switch_after_failed_oracle_interpretation_retries_only_pending_phase(lo
 
 @pytest.mark.parametrize(("payload", "category"), [
     ({}, "malformed_envelope"),
-    ({"choices": [{"message": {}, "finish_reason": "stop"}]}, "missing_content"),
+    ({"choices": [{"message": {"reasoning": "private partial"}, "finish_reason": "stop"}]}, "missing_content"),
     ({"choices": [{"message": {}, "finish_reason": "content_filter"}]}, "content_filtered"),
     ({"choices": [{"message": {}, "finish_reason": "tool_calls"}]}, "non_stop"),
     ({"choices": [{"message": {"content": "internal reasoning"}, "finish_reason": "stop"}]}, "invalid_json"),
@@ -422,3 +432,58 @@ def test_probe_reports_sanitized_failure(local, monkeypatch, payload, category):
     if category == "output_limit":
         assert detail["finish_reason"] == "length"
         assert detail["completion_tokens"] == 3500 and detail["reasoning_tokens"] == 3450
+
+
+def test_clear_limits_preserves_saved_routing_and_session_credential(local, monkeypatch):
+    settings = {"service": "openrouter", "model": MODEL, "route": "acme/fast", "response_format": "json_schema",
+                "output_tokens": 12000, "timeout": 120.5, "context_chars": 240000}
+    assert save(local, settings, key_action="replace", key=KEY).status_code == 200
+    assert local.get("/api/ai/settings").json()["settings"]["timeout"] == 120.5
+    route = "/api/ai/provider-defaults"
+    assert local.post(route, headers=HEADERS, json={"revision": 0}).status_code == 409
+    cleared = local.post(route, headers=HEADERS, json={"revision": 1})
+    assert cleared.status_code == 200
+    assert cleared.json()["settings"] == {
+        **settings, "timeout": None, "output_tokens": None, "context_chars": None,
+        "base_url": "", "allow_fallbacks": None,
+    }
+    assert cleared.json()["credential_status"] == "runtime" and KEY not in cleared.text
+    config = SettingsStore(web.settings_store().path).active()
+    assert config.settings.output_tokens is None and config.settings.route == "acme/fast"
+    mock = MockHTTP(lambda _: valid({"ok": True}))
+    monkeypatch.setattr(live_provider, "build_opener", lambda *_: mock)
+    assert local.post("/api/ai/test", headers=HEADERS, json={"revision": 2}).status_code == 200
+    assert mock.requests[0][0].get_header("Authorization") == f"Bearer {KEY}"
+    assert "max_completion_tokens" not in json.loads(mock.requests[0][0].data)
+
+
+def test_startup_environment_and_saved_null_override(local, monkeypatch):
+    monkeypatch.setenv("STARFORGED_AI_MODE", "live")
+    monkeypatch.setenv("STARFORGED_AI_BASE_URL", "https://example.org/v1")
+    monkeypatch.setenv("STARFORGED_AI_MODEL", "startup")
+    monkeypatch.setenv("STARFORGED_AI_OUTPUT_TOKENS", "16000")
+    monkeypatch.setenv("STARFORGED_AI_TIMEOUT", "105")
+    monkeypatch.setenv("STARFORGED_AI_CONTEXT_CHARS", "")
+    settings = local.get("/api/ai/settings").json()["settings"]
+    assert (settings["output_tokens"], settings["timeout"], settings["context_chars"]) == (16000, 105, None)
+    assert save(local, settings | {"output_tokens": None, "timeout": None}).status_code == 200
+    assert local.get("/api/ai/settings").json()["settings"]["output_tokens"] is None
+    reset = local.post("/api/ai/reset", headers=HEADERS, json={"revision": 1})
+    assert reset.json()["settings"]["output_tokens"] == 16000
+
+
+def test_gameplay_and_repair_send_explicit_output_limit(local):
+    fake = FakeResponder()
+    fake.output_tokens = 12001
+    fake.next_failures = [(200, {"choices": [{"finish_reason": "stop", "message": {"content": "bad JSON"}}]})]
+    with fake_server(fake) as url:
+        assert save(local, {"service": "custom", "base_url": url, "model": "fake/game-master",
+                            "output_tokens": 12001}).status_code == 200
+        root = "/api/play/limited"
+        assert local.post(root + "/start", json={}).status_code == 200
+        response = local.post(root + "/input", json={"input_id": "look", "expected_revision": 0, "text": "Look"})
+        assert response.status_code == 200
+        bodies = [body for body, _ in fake.requests]
+        assert len(bodies) == 4
+        assert len(bodies[1]["messages"]) == 3
+        assert all(body["max_completion_tokens"] == 12001 for body in bodies)

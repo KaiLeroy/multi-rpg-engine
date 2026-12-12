@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-019 implementation pending review | Next gate: verify the update and migration on the user’s Windows installation.
+Date: 2026-12-12 | Phase: SF-020 implementation pending review | Next gate: resume the saved live OpenRouter playtest.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -94,3 +94,10 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-018 was accepted for experimental playtesting and merged at `49d5030`. SF-019 uses the revised specification. Model and endpoint lists sort deterministically, and the single explicit structured probe uses the saved budget with sanitized diagnostics.
 - Campaigns and settings now default to a per-user root. Old ZIP data can be imported without clobbering existing files. Windows users may opt into CurrentUser DPAPI storage. The Windows updater stages exact main commits that have passed Tests, preflights them with isolated data, and supports explicit code rollback.
 - Real OpenRouter connectivity, semantic playtesting and a physical Windows double-click remain open. Automated update checks use mocked GitHub responses. The Windows integration uses the real launcher and a locally packaged candidate.
+
+
+## SF-020 review
+
+- SF-019 merged at `2a2c895`. SF-020 preserves previously saved limits until explicitly cleared and omits the output budget by default. The connection probe and gameplay use the same transport policy.
+- The complete returned catalogue can be searched without changing the selected ID or route. A read-only progress view shows the active input and actual provider phase. Campaign work remains serialized, and retries resume the existing input journal.
+- Automated inference uses fake providers. Remote cancellation, authenticated OpenRouter inference and live gameplay remain unverified. A browser disconnect leaves the server request running.

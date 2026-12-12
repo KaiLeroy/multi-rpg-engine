@@ -13,6 +13,7 @@ from pydantic import Field, SecretStr, StringConstraints, ValidationError, model
 from .campaign_store import StaleRevision
 from .credentials import CredentialError, CredentialVault, available
 from .user_data import atomic_write, data_root, settings_path
+from .inference_limits import Duration, LIMIT_NAMES, PositiveLimit, environment_limits
 from .live_provider import ProviderConfig, ProviderError
 from .openrouter import OPENROUTER_URL, model_parts, valid_route
 from .world import WorldRecord
@@ -24,9 +25,9 @@ class AISettings(WorldRecord):
     model: Annotated[str, StringConstraints(max_length=120)] = ""
     route: Annotated[str, StringConstraints(max_length=160)] = ""
     allow_fallbacks: bool | None = None
-    timeout: Annotated[float, Field(ge=1, le=90)] = 20
-    output_tokens: Annotated[int, Field(ge=128, le=8000)] = 2400
-    context_chars: Annotated[int, Field(ge=8000, le=160000)] = 50000
+    timeout: Duration | None = None
+    output_tokens: PositiveLimit | None = None
+    context_chars: PositiveLimit | None = None
     response_format: Literal["json_object", "json_schema", "none"] = "json_object"
 
     @model_validator(mode="after")
@@ -120,9 +121,7 @@ def _seed():
             base_url="" if url.rstrip("/") == OPENROUTER_URL else url,
             model=os.environ.get("STARFORGED_AI_MODEL", ""),
             response_format=os.environ.get("STARFORGED_AI_RESPONSE_FORMAT", "json_object"),
-            timeout=float(os.environ.get("STARFORGED_AI_TIMEOUT", "20")),
-            output_tokens=int(os.environ.get("STARFORGED_AI_OUTPUT_TOKENS", "2400")),
-            context_chars=int(os.environ.get("STARFORGED_AI_CONTEXT_CHARS", "50000")),
+            **environment_limits(),
         )
         return settings
     except (ValidationError, ValueError):
@@ -308,6 +307,17 @@ class SettingsStore:
                     self._runtime_key = (new.scope, key)
                 elif runtime is not None:
                     self._runtime_key = (new.scope, runtime)
+            return self.active()
+
+    def clear_limits(self, revision: int) -> ActiveSettings:
+        with self._lock:
+            old = self.active()
+            if old.source == "invalid":
+                raise ProviderError(old.error)
+            if old.revision != revision:
+                raise StaleRevision("AI settings changed. Reload them before saving")
+            settings = old.settings.model_copy(update=dict.fromkeys(LIMIT_NAMES))
+            self._save(SavedSettings(revision=revision + 1, settings=settings))
             return self.active()
 
     def reset(self, revision: int) -> ActiveSettings:

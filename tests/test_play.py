@@ -28,10 +28,14 @@ class FakeResponder:
         self.next_failures = []
         self.invalid_consequence = False
         self.fail_narration = False
+        self.output_tokens = None
 
     def answer(self, body, headers):
         assert body["model"] == "fake/game-master"
-        assert body["max_completion_tokens"] == 2400
+        if self.output_tokens is None:
+            assert "max_completion_tokens" not in body
+        else:
+            assert body["max_completion_tokens"] == self.output_tokens
         self.requests.append((body, dict(headers)))
         prompt = body["messages"][0]["content"]
         data = json.loads(body["messages"][1]["content"])

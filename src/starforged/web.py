@@ -7,7 +7,7 @@ import sqlite3
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -19,7 +19,7 @@ from .live_provider import ChatTransport, LiveAdjudicator, ProviderError
 from .openrouter import catalogue
 from .user_data import data_lock, data_root, saves_path
 from .world import WorldRecord
-from .play_session import PlaySession
+from .play_session import PlaySession, input_progress
 from .rules.reference import ReferenceRepository
 from .silent_station import silent_station
 from .world_engine import project
@@ -116,24 +116,29 @@ def play_configuration() -> dict:
     }
 
 
-def _play_session(campaign: str, *, create: bool = False, use_provider: bool = True) -> PlaySession:
+def _campaign_store(campaign: str) -> CampaignStore:
     if not fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", campaign):
         raise HTTPException(422, "Use a campaign name with lowercase letters, numbers and hyphens.")
+    root = saves_path()
+    store = CampaignStore(root / f"{campaign}.sqlite3")
+    if store.path.parent != root:
+        raise HTTPException(422, "The campaign file is outside the save directory.")
+    return store
+
+
+def _play_session(campaign: str, *, create: bool = False, use_provider: bool = True) -> PlaySession:
+    store = _campaign_store(campaign)
     provider = None
     if use_provider:
         active = settings_store().active()
         if active.error:
             raise ProviderError(active.error)
         provider = LiveAdjudicator(ChatTransport(active.config)) if active.config else ScriptedStation()
-    root = saves_path()
-    path = root / f"{campaign}.sqlite3"
-    store = CampaignStore(path)
-    if store.path.parent != root:
-        raise HTTPException(422, "The campaign file is outside the save directory.")
+    path = store.path
     if not path.exists():
         if not create:
             raise HTTPException(404, "That campaign has not been started.")
-        root.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
             store.initialize(silent_station(campaign))
         except ValueError:
@@ -151,7 +156,8 @@ def _play_call(action):
     except (OperationConflict, StaleRevision) as exc:
         raise HTTPException(409, str(exc)) from exc
     except ProviderError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        diagnostics = getattr(exc, "diagnostics", None)
+        raise HTTPException(503, {"message": str(exc), **diagnostics} if diagnostics else str(exc)) from None
     except TurnRejected as exc:
         raise HTTPException(422, str(exc)) from exc
     except (ValidationError, OSError, sqlite3.Error, ValueError) as exc:
@@ -167,6 +173,13 @@ def _same_origin(request: Request) -> None:
 @app.get("/api/play/{campaign}")
 def read_play(campaign: str):
     return _play_call(lambda: _play_session(campaign, use_provider=False).inspect())
+
+
+@app.get("/api/play/{campaign}/progress")
+async def read_play_progress(campaign: str, request: Request):
+    _local_settings_request(request)
+    return JSONResponse({"processing": input_progress(_campaign_store(campaign).path)},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/play/{campaign}/start")
@@ -245,6 +258,12 @@ def get_ai_settings(request: Request):
 async def save_ai_settings(request: Request):
     update = await _settings_body(request, UpdateSettings)
     return _play_call(lambda: settings_store().update(update).public())
+
+
+@app.post("/api/ai/provider-defaults")
+async def clear_ai_limits(request: Request):
+    update = await _settings_body(request, SettingsRevision)
+    return _play_call(lambda: settings_store().clear_limits(update.revision).public())
 
 
 @app.post("/api/ai/reset")

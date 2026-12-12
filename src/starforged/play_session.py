@@ -1,8 +1,9 @@
 """Persistent browser session orchestration over the mechanical journal."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from threading import Lock
+from time import monotonic
 from weakref import WeakValueDictionary
 import re
 
@@ -28,6 +29,7 @@ _TABLE = """CREATE TABLE IF NOT EXISTS player_input (
 
 _INPUT_LOCKS = WeakValueDictionary()
 _LOCKS_GUARD = Lock()
+_PROGRESS = {}
 
 
 def _input_lock(path):
@@ -37,6 +39,15 @@ def _input_lock(path):
             lock = Lock()
             _INPUT_LOCKS[path] = lock
         return lock
+
+
+def input_progress(path):
+    with _LOCKS_GUARD:
+        progress = _PROGRESS.get(path)
+        if progress is None:
+            return None
+        input_id, stage, started = progress
+        return {"input_id": input_id, "phase": stage, "elapsed_ms": int((monotonic() - started) * 1000)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,10 +244,34 @@ class PlaySession:
                              "narration": row.narration, "error": row.rejected}
                             for row in rows if row != active]}
 
+    @contextmanager
+    def _processing(self, input_id: str):
+        path = self.store.path
+        lock = _input_lock(path)
+        if not lock.acquire(blocking=False):
+            raise OperationConflict("This campaign is already processing an input. Wait for it to finish.")
+        started = monotonic()
+
+        def stage(phase):
+            with _LOCKS_GUARD:
+                _PROGRESS[path] = (input_id, phase, started)
+
+        transport = self.provider.transport if isinstance(self.provider, LiveAdjudicator) else None
+        original_callback = transport.on_phase if transport else None
+        stage("processing")
+        if transport:
+            transport.on_phase = stage
+        try:
+            yield
+        finally:
+            if transport:
+                transport.on_phase = original_callback
+            with _LOCKS_GUARD:
+                _PROGRESS.pop(path, None)
+            lock.release()
+
     def submit(self, request: PlayerInput) -> dict:
-        # In-process duplicates share the result. The durable reservation and
-        # checkpoint still enforce revision/replay across worker processes.
-        with _input_lock(self.store.path):
+        with self._processing(request.input_id):
             return self._submit(request)
 
     def _submit(self, request: PlayerInput) -> dict:
@@ -257,12 +292,16 @@ class PlaySession:
                 raise TurnRejected(message) from None
             raise ProviderError("A required continuation could not be validated. Retry the saved input.") from None
         self.inputs.finish(record.input_id, revision=view.revision)
+        warning = None
         try:
-            self.narrate(record.input_id)
-        except ProviderError:
+            self._narrate(record.input_id)
+        except ProviderError as exc:
             # The user can request narration again without replaying the move.
-            pass
-        return self._input_result(view.revision)
+            warning = {"message": str(exc), **getattr(exc, "diagnostics", {})}
+        result = self._input_result(view.revision)
+        if warning is not None:
+            result["provider_warning"] = warning
+        return result
 
     def _input_result(self, revision: int) -> dict:
         result = self.inspect()
@@ -278,11 +317,16 @@ class PlaySession:
         return self.submit(PlayerInput(input_id=record.input_id, expected_revision=record.revision, text=record.text))
 
     def set_aside(self, input_id: str) -> dict:
-        if not self.inputs.finish(input_id, rejected="Input set aside. Any committed checkpoint remains saved."):
-            raise TurnRejected("There is no unfinished input to set aside")
-        return self.inspect()
+        with self._processing(input_id):
+            if not self.inputs.finish(input_id, rejected="Input set aside. Any committed checkpoint remains saved."):
+                raise TurnRejected("There is no unfinished input to set aside")
+            return self.inspect()
 
     def narrate(self, input_id: str) -> dict:
+        with self._processing(input_id):
+            return self._narrate(input_id)
+
+    def _narrate(self, input_id: str) -> dict:
         row = next((record for record in self.inputs.rows() if record.input_id == input_id), None)
         if row is None or row.result_revision is None:
             raise TurnRejected("There is no committed input to narrate")
