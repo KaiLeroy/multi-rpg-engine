@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-018 implementation pending review | Next gate: user-configured OpenRouter playtest.
+Date: 2026-12-12 | Phase: SF-019 implementation pending review | Next gate: verify the update and migration on the user’s Windows installation.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -87,3 +87,10 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-018 adds in-app service, model, endpoint and routing controls. It stores non-secret settings outside campaigns, scopes memory-only keys to the configured service and origin, and provides an explicit small connection probe. The existing campaign schema, locked dependencies and mechanical authority carry forward.
 - Mocked checks cover catalogue requests and variants, routing payloads, credential scoping, pending Tech and oracle continuation, and configuration changes during inference. Chromium verified in-campaign settings, delayed catalogue response handling, save reload and a preserved campaign journal. Real OpenRouter connectivity and semantic playtesting remain pending.
 - SF-018 passed 798 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using locked non-editable uv installations and offline pytest. The review PR records the full Linux and Windows matrix, launcher and source-cache results.
+
+
+## SF-019 review
+
+- SF-018 was accepted for experimental playtesting and merged at `49d5030`. SF-019 uses the revised specification. Model and endpoint lists sort deterministically, and the single explicit structured probe uses the saved budget with sanitized diagnostics.
+- Campaigns and settings now default to a per-user root. Old ZIP data can be imported without clobbering existing files. Windows users may opt into CurrentUser DPAPI storage. The Windows updater stages exact main commits that have passed Tests, preflights them with isolated data, and supports explicit code rollback.
+- Real OpenRouter connectivity, semantic playtesting and a physical Windows double-click remain open. Automated update checks use mocked GitHub responses. The Windows integration uses the real launcher and a locally packaged candidate.

@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from threading import Lock, RLock
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -12,6 +11,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, StringConstraints, ValidationError, model_validator
 
 from .campaign_store import StaleRevision
+from .credentials import CredentialError, CredentialVault, available
+from .user_data import atomic_write, data_root, settings_path
 from .live_provider import ProviderConfig, ProviderError
 from .openrouter import OPENROUTER_URL, model_parts, valid_route
 from .world import WorldRecord
@@ -81,6 +82,7 @@ class UpdateSettings(WorldRecord):
     key: SecretStr | None = None
     confirm_origin_change: bool = False
     confirm_route_for_model: bool = False
+    remember: bool | None = None
 
 
 class SettingsRevision(WorldRecord):
@@ -95,11 +97,13 @@ class ActiveSettings:
     credential_status: str
     config: ProviderConfig | None = None
     error: str | None = None
+    remembered: bool = False
 
     def public(self) -> dict:
         return {
             "revision": self.revision, "settings": self.settings.model_dump(), "source": self.source,
             "credential_status": self.credential_status, "ready": not self.error, "error": self.error,
+            "remember_supported": available(), "remembered": self.remembered,
         }
 
 
@@ -148,8 +152,9 @@ def _validate_key(key: str):
 
 
 class SettingsStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, vault: CredentialVault | None = None):
         self.path = path
+        self.vault = vault or CredentialVault(data_root() / "credentials/api-key.dpapi")
         self._lock = RLock()
         self._runtime_key: tuple[tuple, str] | None = None
 
@@ -169,25 +174,21 @@ class SettingsStore:
             raise ProviderError("Local AI settings are invalid; use Reset to restore the environment defaults") from None
 
     def _save(self, settings: SavedSettings):
-        temporary = None
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=self.path.parent, delete=False) as target:
-                temporary = Path(target.name)
-                target.write(settings.model_dump_json().encode())
-                target.flush()
-                os.fsync(target.fileno())
-            temporary.replace(self.path)
+            atomic_write(self.path, settings.model_dump_json().encode())
         except OSError:
             raise ProviderError("Could not save local AI settings") from None
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
 
     def _credential(self, scope, env_scope, env_key):
         if scope is not None:
             if self._runtime_key and self._runtime_key[0] == scope:
                 return self._runtime_key[1], "runtime" if self._runtime_key[1] else "missing"
+            if available():
+                data = self.vault.snapshot()
+                if self.vault.is_remembered(scope, data):
+                    key = self.vault.read(scope, data)
+                    _validate_key(key)
+                    return key, "remembered"
             if scope == env_scope and env_key:
                 return env_key, "environment"
         return "", "missing"
@@ -220,8 +221,14 @@ class SettingsStore:
                     seed = AISettings(service=seed.service)
             settings = saved.settings or seed
             source = "saved" if saved.settings else "environment" if os.environ.get("STARFORGED_AI_MODE") else "default"
-            key, status = self._credential(settings.scope, env_scope, env_key)
             error = seed_error if saved.settings is None else None
+            remembered = False
+            try:
+                if settings.scope and available():
+                    remembered = self.vault.is_remembered(settings.scope, self.vault.snapshot())
+                key, status = self._credential(settings.scope, env_scope, env_key)
+            except (CredentialError, ProviderError) as exc:
+                key, status, error = "", "locked", str(exc)
             config = None
             if settings.service != "scripted" and not error:
                 try:
@@ -230,7 +237,7 @@ class SettingsStore:
                     config = settings.to_provider(key)
                 except ProviderError as exc:
                     error = str(exc)
-            return ActiveSettings(saved.revision, settings, source, status, config, error)
+            return ActiveSettings(saved.revision, settings, source, status, config, error, remembered)
 
     def update(self, update: UpdateSettings) -> ActiveSettings:
         with self._lock:
@@ -254,14 +261,53 @@ class SettingsStore:
                     raise ProviderError("Choose a live service and endpoint before assigning a key")
                 _validate_key(key)
             values = (new.base_url, new.model, new.route)
-            secrets = (key, os.environ.get("STARFORGED_AI_TOKEN", ""), self._runtime_key[1] if self._runtime_key else "")
+            secrets = (key, os.environ.get("STARFORGED_AI_TOKEN", ""),
+                       self._runtime_key[1] if self._runtime_key else "",
+                       old.config.credential if old.config else "")
             if any(secret and secret in value for secret in secrets for value in values):
                 raise ProviderError("Use the API key field for credential text")
-            self._save(SavedSettings(revision=old.revision + 1, settings=new))
+            runtime = None
+            if update.remember and not available():
+                raise ProviderError("Remembering API keys is available on Windows only")
+            if available() and (update.remember is not None or update.key_action in {"replace", "clear"}):
+                before = self.vault.snapshot(validate=False)
+                after = before
+                if update.remember and update.key_action != "clear":
+                    if not new.scope:
+                        raise ProviderError("Choose a live endpoint before remembering a key")
+                    try:
+                        scope, token = _environment_credential()
+                    except ProviderError:
+                        scope, token = None, ""
+                    key_to_save = key or self._credential(new.scope, scope, token)[0]
+                    if not key_to_save:
+                        raise ProviderError("Enter a key before remembering it")
+                    after = self.vault.encode(new.scope, key_to_save)
+                elif before is not None and (not self.vault.valid(before) or self.vault.is_remembered(new.scope, before)):
+                    if update.key_action == "keep" and self.vault.is_remembered(new.scope, before):
+                        try:
+                            runtime = self.vault.read(new.scope, before)
+                        except CredentialError:
+                            runtime = ""
+                    after = None
+                if before != after:
+                    self.vault.replace(after)
+                    try:
+                        self._save(SavedSettings(revision=old.revision + 1, settings=new))
+                    except ProviderError:
+                        self.vault.replace(before)
+                        raise
+                else:
+                    self._save(SavedSettings(revision=old.revision + 1, settings=new))
+            else:
+                self._save(SavedSettings(revision=old.revision + 1, settings=new))
             if old.settings.scope != new.scope:
                 self._runtime_key = None
-            if update.key_action != "keep" and new.scope is not None:
-                self._runtime_key = (new.scope, key)
+            if new.scope is not None:
+                if update.key_action != "keep":
+                    self._runtime_key = (new.scope, key)
+                elif runtime is not None:
+                    self._runtime_key = (new.scope, runtime)
             return self.active()
 
     def reset(self, revision: int) -> ActiveSettings:
@@ -269,7 +315,15 @@ class SettingsStore:
             old = self.active()
             if old.revision != revision:
                 raise StaleRevision("AI settings changed. Reload them before resetting")
-            self._save(SavedSettings(revision=revision + 1))
+            before = self.vault.snapshot(validate=False) if available() else None
+            if before is not None:
+                self.vault.replace(None)
+            try:
+                self._save(SavedSettings(revision=revision + 1))
+            except ProviderError:
+                if before is not None:
+                    self.vault.replace(before)
+                raise
             self._runtime_key = None
             return self.active()
 
@@ -278,11 +332,11 @@ _STORES_LOCK = Lock()
 
 
 @lru_cache(maxsize=None)
-def _store_at(path: Path) -> SettingsStore:
-    return SettingsStore(path)
+def _store_at(path: Path, root: Path) -> SettingsStore:
+    return SettingsStore(path, CredentialVault(root / "credentials/api-key.dpapi"))
 
 
 def settings_store() -> SettingsStore:
-    path = Path(os.environ.get("STARFORGED_AI_SETTINGS_FILE", "settings/ai.json")).resolve()
+    path = settings_path()
     with _STORES_LOCK:
-        return _store_at(path)
+        return _store_at(path, data_root())

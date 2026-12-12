@@ -1,11 +1,15 @@
-param([switch]$Check)
+param([switch]$Check, [switch]$Child, [switch]$Update, [int]$Port = 8765)
 
 $ErrorActionPreference = 'Stop'
 $uvVersion = '0.13.9'
 $uvHome = Join-Path $env:LOCALAPPDATA 'Starforged\uv'
 $logDir = Join-Path $env:LOCALAPPDATA 'Starforged\logs'
 $root = Split-Path -Parent $PSScriptRoot
-$baseUrl = 'http://127.0.0.1:8765'
+$baseUrl = "http://127.0.0.1:$Port"
+$dataRoot = if ($env:STARFORGED_DATA_ROOT) { [IO.Path]::GetFullPath($env:STARFORGED_DATA_ROOT) } else { Join-Path $env:LOCALAPPDATA 'Starforged' }
+$isolatedData = $null
+$lease = $null
+$selection = $null
 $runId = [guid]::NewGuid().ToString('N')
 $log = Join-Path $logDir "$runId-launch.log"
 $serverLog = Join-Path $logDir "$runId-server.log"
@@ -30,6 +34,27 @@ try {
     Set-Location -LiteralPath $root
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     Write-LaunchLog "Details: $logDir (run $runId)"
+
+    if ($Check) {
+        $isolatedData = Join-Path $env:TEMP "starforged-check-$runId"
+        $env:STARFORGED_DATA_ROOT = $isolatedData
+        $env:STARFORGED_SAVE_DIR = Join-Path $isolatedData 'saves'
+        $env:STARFORGED_AI_SETTINGS_FILE = Join-Path $isolatedData 'settings\ai.json'
+        $env:STARFORGED_AI_MODE = 'scripted'
+        Remove-Item Env:STARFORGED_AI_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:STARFORGED_SCRIPTED_CAMPAIGN -ErrorAction SilentlyContinue
+    } else {
+        $env:STARFORGED_DATA_ROOT = $dataRoot
+        if (!$Child) {
+            $stage = 'lock this Starforged installation'
+            New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
+            try {
+                $lease = [IO.File]::Open((Join-Path $dataRoot 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+            } catch {
+                throw 'Another launcher is using this user-data root. Close it before updating or launching again.'
+            }
+        }
+    }
 
     $stage = 'find or install uv'
     $uv = Join-Path $uvHome 'uv.exe'
@@ -68,6 +93,26 @@ try {
         throw "uv could not install the locked environment. Check network access and see $syncLog.err."
     }
 
+    $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+    if (!$Check -and !$Child) {
+        $stage = 'check the installed version'
+        if ($Update) {
+            & $python -m starforged.updater --source $root --menu
+            exit $LASTEXITCODE
+        }
+        $selection = Join-Path $env:TEMP "starforged-version-$runId.txt"
+        & $python -m starforged.updater --source $root --selection $selection
+        if ($LASTEXITCODE -ne 0) {
+            throw 'The version could not be selected safely. Use Update.bat to check the installation.'
+        }
+        $selected = Get-Content -LiteralPath $selection -Raw -Encoding UTF8
+        if ($selected -ne $root) {
+            $stage = 'launch the verified active version'
+            & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $selected 'scripts\launch.ps1') -Child
+            exit $LASTEXITCODE
+        }
+    }
+
     $stage = 'prepare the pinned Datasworn schema'
     $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
     $schemaLog = Join-Path $logDir "$runId-schema.log"
@@ -80,16 +125,16 @@ try {
 
     $stage = 'start the local server'
     $server = Start-Process -FilePath $python -ArgumentList @(
-        '-m', 'uvicorn', 'starforged.web:app', '--host', '127.0.0.1', '--port', '8765'
+        '-m', 'uvicorn', 'starforged.web:app', '--host', '127.0.0.1', '--port', $Port
     ) -NoNewWindow -PassThru -RedirectStandardOutput "$serverLog.stdout" -RedirectStandardError $serverLog
 
     $stage = 'verify the local server'
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     $healthy = $false
     do {
-        if ($server.HasExited) { throw "The server exited. Check whether port 8765 is free and see $serverLog." }
+        if ($server.HasExited) { throw "The server exited. Check whether port $Port is free and see $serverLog." }
         # Require this process to report a successful bind before probing the port.
-        if (Select-String -LiteralPath $serverLog -Pattern 'Uvicorn running on http://127.0.0.1:8765' -SimpleMatch -Quiet -ErrorAction SilentlyContinue) {
+        if (Select-String -LiteralPath $serverLog -Pattern "Uvicorn running on http://127.0.0.1:$Port" -SimpleMatch -Quiet -ErrorAction SilentlyContinue) {
             try {
                 $health = Invoke-RestMethod -UseBasicParsing -Uri "$baseUrl/health" -TimeoutSec 2
                 $healthy = $health.status -eq 'ok'
@@ -124,4 +169,9 @@ try {
         & "$env:SystemRoot\System32\taskkill.exe" /PID $server.Id /T /F 2>&1 | Out-Null
     }
     if ($installer) { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+    if ($selection) { Remove-Item -LiteralPath $selection -Force -ErrorAction SilentlyContinue }
+    if ($isolatedData -and (Test-Path -LiteralPath $isolatedData)) {
+        Remove-Item -LiteralPath $isolatedData -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($lease) { $lease.Dispose() }
 }

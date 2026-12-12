@@ -163,11 +163,14 @@ class ChatTransport:
                 ):
                     raise ProviderError("The provider returned credential text; the response was discarded")
                 return result
-            except (ValidationError, _MalformedResponse):
-                _LOG.info("provider invalid response phase=%s attempt=%s reason=schema_or_truncation", phase, attempt + 1)
-        if attempts == 1:
-            raise ProviderError("The provider did not return a complete supported probe response")
-        raise ProviderError("The provider did not return a complete supported response after one repair request")
+            except ValidationError as exc:
+                invalid_json = any(error["type"] == "json_invalid" for error in exc.errors(include_input=False))
+                issue = _MalformedResponse("invalid_json" if invalid_json else "schema_mismatch")
+            except _MalformedResponse as exc:
+                issue = exc
+            self.diagnostics["failure_category"] = issue.category
+            _LOG.info("provider invalid response phase=%s attempt=%s reason=%s", phase, attempt + 1, issue.category)
+        raise issue from None
 
     def _send(self, phase: str, body: dict) -> str:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -176,8 +179,11 @@ class ChatTransport:
         request = Request(self.config.base_url.rstrip("/") + "/chat/completions",
                           data=json.dumps(body).encode(), headers=headers, method="POST")
         started = monotonic()
+        self.diagnostics = {"reachable": False, "finish_reason": None,
+                            "completion_tokens": None, "reasoning_tokens": None}
         try:
             with self._opener.open(request, timeout=self.config.timeout) as response:
+                self.diagnostics["reachable"] = True
                 chunks, size = [], 0
                 while size <= _MAX_REPLY:
                     if monotonic() - started > self.config.timeout:
@@ -189,6 +195,7 @@ class ChatTransport:
                     size += len(chunk)
                 raw = b"".join(chunks)
         except HTTPError as exc:
+            self.diagnostics["reachable"] = True
             status = exc.code
             exc.close()
             label = ("Provider authentication failed" if status in {401, 403}
@@ -201,23 +208,41 @@ class ChatTransport:
             _LOG.info("provider network failure phase=%s", phase)
             raise ProviderError("The provider is unreachable or timed out") from None
         if len(raw) > _MAX_REPLY:
-            raise _MalformedResponse
+            raise _MalformedResponse("response_too_large")
         try:
             envelope = json.loads(raw)
             choice = envelope["choices"][0]
             message = choice["message"]
-            if message.get("refusal"):
-                raise ProviderError("The provider declined this request")
-            if choice.get("finish_reason") != "stop" or not isinstance(message.get("content"), str):
-                raise _MalformedResponse
-        except ProviderError:
-            raise
+            if not isinstance(message, dict):
+                raise TypeError
+            reason = choice.get("finish_reason")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise _MalformedResponse from None
-        if self.config.credential and self.config.credential in message["content"]:
-            raise ProviderError("The provider returned credential text; the response was discarded")
+            raise _MalformedResponse("malformed_envelope") from None
+
+        def count(value):
+            return value if type(value) is int and value >= 0 else None
+
         usage = envelope.get("usage")
-        tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        details = usage.get("completion_tokens_details")
+        details = details if isinstance(details, dict) else {}
+        tokens = count(usage.get("total_tokens"))
+        self.diagnostics.update({
+            "finish_reason": reason if reason in ("stop", "length", "content_filter") else None if reason is None else "other",
+            "completion_tokens": count(usage.get("completion_tokens")),
+            "reasoning_tokens": count(details.get("reasoning_tokens")),
+        })
+        if message.get("refusal"):
+            raise ProviderError("The provider declined this request")
+        if reason != "stop":
+            raise _MalformedResponse({"length": "output_limit", "content_filter": "content_filtered"}.get(
+                reason if isinstance(reason, str) else "", "non_stop",
+            ))
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise _MalformedResponse("missing_content")
+        if self.config.credential and self.config.credential in content:
+            raise ProviderError("The provider returned credential text; the response was discarded")
         def safe(value):
             if isinstance(value, str) and fullmatch(r"[A-Za-z0-9 _.:/+()-]{1,160}", value) and (
                 not self.config.credential or self.config.credential not in value
@@ -225,19 +250,32 @@ class ChatTransport:
                 return value
             return None
 
-        self.diagnostics = {
+        self.diagnostics.update({
             "service": self.config.service, "selected_model": safe(self.config.model),
             "selected_route": safe(self.config.route), "allow_fallbacks": self.config.routing().get("allow_fallbacks"),
             "response_model": safe(envelope.get("model")), "serving_provider": safe(envelope.get("provider")),
             "elapsed_ms": int((monotonic() - started) * 1000),
-            "total_tokens": tokens if type(tokens) is int and tokens >= 0 else None,
-        }
+            "total_tokens": tokens,
+        })
         _LOG.info("provider phase=%s diagnostics=%s", phase, self.diagnostics)
         return message["content"]
 
 
-class _MalformedResponse(ValueError):
-    pass
+class _MalformedResponse(ProviderError):
+    MESSAGES = {
+        "response_too_large": "Provider response exceeded the size limit.",
+        "malformed_envelope": "Provider returned an invalid completion envelope or missing choice.",
+        "missing_content": "Provider returned no usable message content. Try another model or endpoint.",
+        "output_limit": "Provider reached its output limit before completing the reply. Increase Output tokens or try another model.",
+        "content_filtered": "Provider stopped the reply because of content filtering. Try a different supported endpoint.",
+        "non_stop": "Provider did not complete the reply. Try another supported model or endpoint.",
+        "invalid_json": "Provider reply was not valid JSON. Check the response format or try another endpoint.",
+        "schema_mismatch": "Provider JSON did not match the required schema. Check the response format or try another endpoint.",
+    }
+
+    def __init__(self, category: str):
+        self.category = category
+        super().__init__(self.MESSAGES[category])
 
 
 class ProposalEnvelope(WorldRecord):

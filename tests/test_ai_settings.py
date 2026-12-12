@@ -189,7 +189,7 @@ def test_explicit_connection_probe_exact_openrouter_wire(local, monkeypatch, rou
     assert request.full_url == f"{OPENROUTER_URL}/chat/completions"
     body = json.loads(request.data)
     assert body.get("provider") == expected and "models" not in body
-    assert body["model"] == MODEL and body["max_completion_tokens"] == 128
+    assert body["model"] == MODEL and body["max_completion_tokens"] == 2400
     assert body.get("response_format", {}).get("type", "none") == format_
     assert body["messages"][1]["content"] == "{}" and KEY not in response.text
     assert local.post("/api/ai/test", headers=HEADERS, json={"revision": 0}).status_code == 409
@@ -393,3 +393,32 @@ def test_switch_after_failed_oracle_interpretation_retries_only_pending_phase(lo
         assert retried.status_code == 200 and retried.json()["view"]["world"]["oracle"] is None
         assert dice.calls == [10, 10] and store.history()[:len(checkpoint)] == checkpoint
         assert [model for model, phase in calls if "single bounded factual detail" in phase] == ["before", "after"]
+
+
+@pytest.mark.parametrize(("payload", "category"), [
+    ({}, "malformed_envelope"),
+    ({"choices": [{"message": {}, "finish_reason": "stop"}]}, "missing_content"),
+    ({"choices": [{"message": {}, "finish_reason": "content_filter"}]}, "content_filtered"),
+    ({"choices": [{"message": {}, "finish_reason": "tool_calls"}]}, "non_stop"),
+    ({"choices": [{"message": {"content": "internal reasoning"}, "finish_reason": "stop"}]}, "invalid_json"),
+    ({"choices": [{"message": {"content": '{"ok":false}'}, "finish_reason": "stop"}]}, "schema_mismatch"),
+    ({"choices": [{"message": {"content": "private partial"}, "finish_reason": "length"}]}, "output_limit"),
+])
+def test_probe_reports_sanitized_failure(local, monkeypatch, payload, category):
+    envelope = payload | {"usage": {"completion_tokens": 3500,
+                                    "completion_tokens_details": {"reasoning_tokens": 3450}},
+                          "untrusted": KEY}
+    mock = MockHTTP(lambda _: (200, envelope))
+    monkeypatch.setattr(live_provider, "build_opener", lambda *_: mock)
+    assert save(local, {"service": "openrouter", "model": MODEL, "output_tokens": 3500},
+                key_action="replace", key=KEY).status_code == 200
+    response = local.post("/api/ai/test", headers=HEADERS, json={"revision": 1})
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["failure_category"] == category and detail["reachable"]
+    assert KEY not in response.text and "private partial" not in response.text
+    assert len(mock.requests) == 1
+    assert json.loads(mock.requests[0][0].data)["max_completion_tokens"] == 3500
+    if category == "output_limit":
+        assert detail["finish_reason"] == "length"
+        assert detail["completion_tokens"] == 3500 and detail["reasoning_tokens"] == 3450

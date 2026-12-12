@@ -1,4 +1,4 @@
-from dataclasses import replace
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from os import environ
 from pathlib import Path
@@ -17,13 +17,21 @@ from .campaign_store import CampaignStore, OperationConflict, StaleRevision
 from .controller import GameplayController, TurnRejected
 from .live_provider import ChatTransport, LiveAdjudicator, ProviderError
 from .openrouter import catalogue
+from .user_data import data_lock, data_root, saves_path
 from .world import WorldRecord
 from .play_session import PlaySession
 from .rules.reference import ReferenceRepository
 from .silent_station import silent_station
 from .world_engine import project
 
-app = FastAPI(title="Starforged Development Skeleton")
+
+@asynccontextmanager
+async def _local_lifespan(app):
+    with data_lock(data_root()):
+        yield
+
+
+app = FastAPI(title="Starforged Development Skeleton", lifespan=_local_lifespan)
 
 
 class HealthStatus(BaseModel):
@@ -117,7 +125,7 @@ def _play_session(campaign: str, *, create: bool = False, use_provider: bool = T
         if active.error:
             raise ProviderError(active.error)
         provider = LiveAdjudicator(ChatTransport(active.config)) if active.config else ScriptedStation()
-    root = Path(environ.get("STARFORGED_SAVE_DIR", "saves")).resolve()
+    root = saves_path()
     path = root / f"{campaign}.sqlite3"
     store = CampaignStore(path)
     if store.path.parent != root:
@@ -263,8 +271,13 @@ async def test_ai_connection(request: Request):
             raise ProviderError(active.error)
         if not active.config:
             return {"status": "offline", "revision": active.revision}
-        transport = ChatTransport(replace(active.config, output_tokens=128))
-        transport.ask("connection_test", 'Reply with {"ok":true} only.', {}, TypeAdapter(ConnectionProbe), attempts=1)
+        transport = ChatTransport(active.config)
+        try:
+            transport.ask("connection_test", 'Reply with {"ok":true} only.', {}, TypeAdapter(ConnectionProbe), attempts=1)
+        except ProviderError as exc:
+            raise HTTPException(
+                503, {"message": str(exc), "structured_probe": False, **transport.diagnostics},
+            ) from None
         return {"status": "passed", "structured_probe": True, "revision": active.revision, **transport.diagnostics}
 
     return await run_in_threadpool(_play_call, probe)
