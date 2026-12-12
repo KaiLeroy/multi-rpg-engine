@@ -397,7 +397,7 @@ def test_additive_v3_pending_state_and_receipt_migrate_on_first_write(tmp_path):
     ))
     assert completed.stage == "completed" and completed.momentum == 1
     with closing(sqlite3.connect(store.path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert db.execute("SELECT event FROM turn_log WHERE revision = 1").fetchone()[0] == original_receipt
 
 

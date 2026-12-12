@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-011 uses SQLite schema v4. Valid SF-010 v3 fixtures open directly and upgrade on the first accepted write. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
+SF-012 uses SQLite schema v5. Valid SF-010 v3 and SF-011 v4 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -220,3 +220,16 @@ Use `research_fixture(..., with_recovery=True)` to enable the aid station, quiet
 - **Resupply** offers `readiness` and, when the proposal identifies the available `oxygen_regulator` as needed, `item`. On a weak hit, select the intended benefit, then resolve the `locker_interlock` obstacle. Diverting power turns off the service lights. A fitting mechanical alternative must settle before the benefit is awarded.
 
 All choices use the current revision and stable operation and action IDs. Misses require contextual Pay the Price, with no recovery benefit. Pending suffer costs use the existing child and continuation operations. Check `outstanding_cost` for actual unpaid debt and the Endure table result for separate follow-up instructions. The pinned Pay the Price random table remains outside execution.
+
+
+### Durable research vow
+
+The quest uses the same Python controller and operation receipts as the research, access and recovery fixture. A dangerous original vow fits the number of available accomplishments. Enable `with_access=True` to retain a route through the sealed section if the terminal investigation misses.
+
+1. Submit `StartAction` with `SwearVow(vow_id="research_vow", rank=Rank.DANGEROUS)`. This is a personal vow rolled with stored heart. Use `ChooseBurn` when the oath offers it. On a miss, submit `QuestInteraction` with `restore_reader` to clear the entry obstacle without a mark.
+2. Investigate the terminal. If the data moved to the sealed section, open the hatch through the existing Face Danger handler. For a meaningful accomplishment, submit `ReachMilestone` with that vow ID and the committed `archive_index` or `hatch_open` achievement ID when relevant. The adjudicator can propose this operation from an accepted outcome. A successful roll alone earns no mark.
+3. Submit `QuestInteraction` with `secure_data` to actually copy the research, and `ReachMilestone` with `secure_data` if authorized. Submit `FulfillVow` after the copy is secure. The controller uses two challenge d10s and accepts incomplete tracks. It rejects progress-roll burns.
+4. Read `view.quest.choices` and submit `ChooseQuest` with the same action ID and current revision. A weak hit can lead to a separate troublesome `backup_vow` with its own heart roll, or pay the reduced reward if declined. For the backup, `verify_backup` and `recover_backup` provide separate achievements. On a miss, recommit with fresh dice or forsake. `reconcile_checksum` changes the fiction before one further completion attempt. If the fixture has no further remedy, the vow can still be forsaken.
+5. `ForsakeVow` also starts an independent renunciation. A supported choice damages reputation with the lab crew. A selected Test Your Relationship follow-up stays pending. Check `view.vows`, `view.quests_legacy` and the committed views in `CampaignStore.history()` for vow status, ordered dice, decisions, rewards, and quests ticks and XP.
+
+An explicit first oath replaces the standalone compatibility track used by older progress-cost fixtures. Afterward, Lose Momentum targets the authoritative track of a named active vow. The limited fixture has too few distinct accomplishments for every rank to produce a hit. A further follow-up oath beyond the backup, a recommit roll that would erase a partial final box, and the Endure Stress table's compulsory Forsake Your Vow remain explicit unresolved obligations. Endure Stress as a Forsake consequence and threshold-bound burdens are deferred.

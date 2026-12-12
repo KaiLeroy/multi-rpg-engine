@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
 
 from .rules.action_roll import resolve_action_roll
 from .rules.conditions import Conditions, Impact, Meter
@@ -13,7 +13,7 @@ from .rules.momentum import (
     evaluate_momentum,
     finalize_momentum_roll,
 )
-from .rules.progress import ProgressChange, ProgressTrack, Rank
+from .rules.progress import ProgressChange, ProgressRollResult, ProgressTrack, Rank
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
 
 HEAL = "starforged/moves/recover/heal"
@@ -215,9 +215,49 @@ class Operation(TurnRecord):
     action_id: Identifier
 
 
+class SwearVow(TurnRecord):
+    kind: Literal["swear_vow"] = "swear_vow"
+    vow_id: Identifier
+    rank: Rank
+    required_modifier: Identifier | None = None
+
+
+class QuestInteraction(TurnRecord):
+    kind: Literal["quest_interaction"] = "quest_interaction"
+    vow_id: Identifier
+    interaction: Literal["restore_reader", "secure_data", "verify_backup", "recover_backup", "reconcile_checksum"]
+
+
+class ReachMilestone(TurnRecord):
+    kind: Literal["reach_milestone"] = "reach_milestone"
+    vow_id: Identifier
+    achievement_id: Identifier
+
+
+class FulfillVow(TurnRecord):
+    kind: Literal["fulfill_vow"] = "fulfill_vow"
+    vow_id: Identifier
+
+
+class ForsakeVow(TurnRecord):
+    kind: Literal["forsake_vow"] = "forsake_vow"
+    vow_id: Identifier
+
+
+type QuestProposal = SwearVow | QuestInteraction | ReachMilestone | FulfillVow | ForsakeVow
+type QuestChoice = Literal["decline_follow_up", "swear_follow_up", "recommit", "forsake",
+                           "reputation_suffers", "test_relationship", "defer_new_oath"]
+
+
+class ChooseQuest(Operation):
+    kind: Literal["choose_quest"] = "choose_quest"
+    choice: QuestChoice
+
+
 class StartAction(Operation):
     kind: Literal["start"] = "start"
-    proposal: Annotated[Observe | Investigate | FaceDanger | Recover, Field(discriminator="kind")]
+    proposal: Annotated[Observe | Investigate | FaceDanger | Recover | SwearVow | QuestInteraction
+                        | ReachMilestone | FulfillVow | ForsakeVow, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -271,7 +311,7 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest, Field(discriminator="kind")
 ]
 
 
@@ -439,6 +479,80 @@ class ActiveTrack(TurnRecord):
     track: ProgressTrack
 
 
+class Vow(TurnRecord):
+    vow_id: Literal["research_vow", "backup_vow"]
+    promise: str
+    parent_vow_id: Literal["research_vow"] | None = None
+    status: Literal["awaiting_oath", "entry_obstacle", "active", "fulfilled", "forsaken"]
+    track: ProgressTrack
+    milestones: tuple[Identifier, ...] = ()
+    achievements: tuple[Identifier, ...] = ()
+    retries: Revision = 0
+    retry_ready: bool = True
+    reward_id: Identifier | None = None
+    forsake_consequence: Identifier | None = None
+
+
+class QuestsLegacy(TurnRecord):
+    total_ticks: Revision = 0
+
+    @computed_field
+    @property
+    def cycle_ticks(self) -> int:
+        return self.total_ticks % 40
+
+    @computed_field
+    @property
+    def experience(self) -> int:
+        boxes = self.total_ticks // 4
+        return boxes + min(boxes, 10)
+
+    @computed_field
+    @property
+    def progress_score(self) -> int:
+        return min(10, self.total_ticks // 4)
+
+
+class QuestReward(TurnRecord):
+    vow_id: Identifier
+    source_id: Identifier
+    rank: Rank
+    ticks: Revision
+    before: QuestsLegacy
+    after: QuestsLegacy
+
+
+class Recommitment(TurnRecord):
+    dice: tuple[Annotated[int, Field(ge=1, le=10)], Annotated[int, Field(ge=1, le=10)]]
+    before: ProgressTrack
+    after: ProgressTrack
+    boxes_removed: Revision
+
+
+class QuestCheckpoint(TurnRecord):
+    action_id: Identifier
+    vow_id: Identifier
+    stage: Literal["oath_burn", "weak_choice", "miss_choice", "forsake_choice", "quest_blocked", "quest_completed"]
+    oath: MomentumRoll | None = None
+    oath_result: FinalizedMomentumRoll | None = None
+    follow_up_oath: MomentumRoll | None = None
+    follow_up_result: FinalizedMomentumRoll | None = None
+    progress_roll: ProgressRollResult | None = None
+    milestone: ProgressChange | None = None
+    achievement_id: Identifier | None = None
+    reward: QuestReward | None = None
+    recommitment: Recommitment | None = None
+    recommit_dice: tuple[Annotated[int, Field(ge=1, le=10)], Annotated[int, Field(ge=1, le=10)]] | None = None
+    context: str | None = None
+    consequence: str | None = None
+    required_move: Identifier | None = None
+    choices: tuple[QuestChoice, ...] = ()
+
+    @property
+    def legal_burn_choices(self) -> tuple[bool, ...]:
+        return (True, False) if self.stage == "oath_burn" else ()
+
+
 class CampaignState(TurnRecord):
     campaign_id: Identifier
     revision: Revision = 0
@@ -450,6 +564,17 @@ class CampaignState(TurnRecord):
     hatch_access: Literal["jammed", "open", "obstructed"] | None = None
     active_track: ActiveTrack | None = None
     recovery_site: RecoverySite | None = None
+    vows: tuple[Vow, ...] = ()
+    quests_legacy: QuestsLegacy = QuestsLegacy()
+    quest_pending: QuestCheckpoint | None = None
+
+    def payment_track(self, track_id: str) -> ActiveTrack | None:
+        if self.vows:
+            for vow in self.vows:
+                if vow.vow_id == track_id and vow.status == "active":
+                    return ActiveTrack(track_id=track_id, track=vow.track)
+            return None
+        return self.active_track if self.active_track and self.active_track.track_id == track_id else None
 
     @model_validator(mode="after")
     def check_state(self) -> "CampaignState":
@@ -472,13 +597,53 @@ class CampaignState(TurnRecord):
             )
             if self.character.momentum != expected:
                 raise ValueError("Character momentum does not match its pending investigation")
+        vows = {vow.vow_id: vow for vow in self.vows}
+        if len(vows) != len(self.vows) or (self.vows and self.active_track is not None):
+            raise ValueError("Vows must own their distinct authoritative tracks")
+        if "backup_vow" in vows and (
+            vows["backup_vow"].parent_vow_id != "research_vow" or "research_vow" not in vows
+            or vows["research_vow"].status != "fulfilled"
+        ):
+            raise ValueError("A follow-up vow requires a fulfilled parent")
+        if self.quests_legacy.total_ticks and not any(vow.reward_id for vow in self.vows):
+            raise ValueError("Quests legacy requires a fulfilled and rewarded vow")
+        for vow in self.vows:
+            if ((vow.status == "forsaken" and vow.track.ticks)
+                or (vow.forsake_consequence is not None and vow.status != "forsaken")
+                or len(set(vow.milestones)) != len(vow.milestones)
+                or len(set(vow.achievements)) != len(vow.achievements)
+                or (vow.reward_id is not None and vow.status != "fulfilled")
+                or (vow.vow_id == "research_vow" and vow.parent_vow_id is not None)):
+                raise ValueError("Vow history is inconsistent")
+        quest = self.quest_pending
+        awaiting = {vow.vow_id for vow in self.vows if vow.status == "awaiting_oath"}
+        if quest is not None:
+            if self.pending is not None or quest.vow_id not in vows or quest.stage == "quest_completed":
+                raise ValueError("Invalid outstanding quest action")
+            if quest.stage == "oath_burn":
+                roll = quest.follow_up_oath or quest.oath
+                target = "backup_vow" if quest.follow_up_oath else quest.vow_id
+                if (awaiting != {target} or roll is None or roll.burn_preview is None
+                    or roll.original.base_value != self.character.heart or roll.original.adds != 0
+                    or roll.momentum != self.character.momentum):
+                    raise ValueError("Invalid pending oath roll")
+                awaiting.clear()
+            elif quest.stage in {"weak_choice", "miss_choice"}:
+                expected = "weak_hit" if quest.stage == "weak_choice" else "miss"
+                status = "fulfilled" if quest.stage == "weak_choice" else "active"
+                if (quest.progress_roll is None or quest.progress_roll.outcome != expected
+                    or vows[quest.vow_id].status != status or not quest.choices):
+                    raise ValueError("Outstanding quest choice must match the progress roll")
+        if awaiting:
+            raise ValueError("An unfinished oath requires its pending checkpoint")
         return self
 
 
 class TurnView(TurnRecord):
     revision: Revision
     action_id: Identifier
-    stage: Stage | Literal["observed"]
+    stage: Stage | Literal["observed", "oath_burn", "weak_choice", "miss_choice",
+                           "forsake_choice", "quest_blocked", "quest_completed"]
     momentum: int
     research_access: Literal["terminal", "sealed_section"]
     facts: tuple[VisibleFact, ...] = ()
@@ -491,6 +656,9 @@ class TurnView(TurnRecord):
     active_track: ActiveTrack | None = None
     owned_items: tuple[Identifier, ...] = ()
     service_lights: bool | None = None
+    vows: tuple[Vow, ...] = ()
+    quests_legacy: QuestsLegacy = QuestsLegacy()
+    quest: QuestCheckpoint | None = None
 
 
 class TurnEvent(TurnRecord):
