@@ -59,6 +59,17 @@ class BurnPreview:
 
 
 @dataclass(frozen=True, slots=True)
+class NextRollAdd:
+    action_id: str
+    earned_revision: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.action_id, str) or not self.action_id:
+            raise ValueError("A next-roll add must identify its earning action")
+        _validate_integer("earning revision", self.earned_revision, 1)
+
+
+@dataclass(frozen=True, slots=True)
 class MomentumRoll:
     original: ActionRollResult
     momentum: Momentum
@@ -68,6 +79,8 @@ class MomentumRoll:
     challenges_beaten: tuple[bool, bool]
     outcome: ActionOutcome
     burn_preview: BurnPreview | None
+    add_source: NextRollAdd | None = None
+    add_used_revision: int | None = None
 
     @property
     def action_die_cancelled(self) -> bool:

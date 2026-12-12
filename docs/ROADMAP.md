@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-013 — Durable threshold consequences and vow-linked burdens](tasks/SF-013.md). After acceptance, implement the adventure moves and selected asset required by the first scenario. Then integrate the persistent world and AI/UI.
+Current task: [SF-014 — Remaining core adventure moves and durable next-roll adds](tasks/SF-014.md). After acceptance, verify and implement the selected Tech asset ability against the official card. Then transition to the persistent world and scripted free-form action/adjudication boundary, followed by live AI and a minimal playable interface.
