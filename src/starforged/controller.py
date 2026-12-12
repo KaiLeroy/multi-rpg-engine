@@ -5,7 +5,8 @@ from collections.abc import Callable
 from pydantic import TypeAdapter
 
 from .campaign_store import CampaignStore
-from .ordinary import ordinary_roll
+from .ordinary import ordinary_roll, press_tech_luck
+from .rules.tech import TECH_START
 from .quests import TurnRejected, continue_quest, start_quest
 from .thresholds import continue_threshold, from_endure, start_direct
 from .rules.action_roll import _roll_die
@@ -23,6 +24,8 @@ from .turn import (
     AdventureProposal,
     CheckGear,
     ChooseAdventure,
+    ChooseTech,
+    TechResolution,
     Compel,
     Counteroffer,
     SecureAdvantage,
@@ -142,6 +145,8 @@ class GameplayController:
         pending = state.pending
         if pending is None or pending.action_id != operation.action_id:
             raise TurnRejected("No pending checkpoint for this action")
+        if isinstance(operation, ChooseTech):
+            return _choose_tech(state, pending, operation, self._dice_source)
         if isinstance(operation, ChooseBurn):
             if pending.stage != "awaiting_burn":
                 raise TurnRejected("This action has no outstanding burn choice")
@@ -172,10 +177,10 @@ class GameplayController:
                 raise TurnRejected("Observation requires distinct known fixture facts")
             return state, _view(state, operation.action_id, fact_ids=proposal.fact_ids)
 
-        if proposal.required_modifier is not None:
-            raise TurnRejected("Unsupported applicable roll modification")
         if isinstance(proposal, (SecureAdvantage, Compel, CheckGear)):
             return _start_adventure(state, operation.action_id, proposal, self)
+        if proposal.required_modifier is not None:
+            raise TurnRejected("Unsupported applicable roll modification")
         recovery = None
         if isinstance(proposal, Recover):
             site = state.recovery_site
@@ -264,6 +269,7 @@ def _view(
             *((GEAR_ITEM,) if state.adventure_site and state.adventure_site.item == "owned" else ()),
         ),
         adventure_site=state.adventure_site, next_roll_add=state.next_roll_add,
+        assets=state.character.assets,
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
@@ -301,21 +307,21 @@ def _pending_view(
 def _finalized_investigation(
     action_id: str, roll: MomentumRoll, burn_choice: bool | None,
     move_id: str, approach: FaceDanger | None, recovery: Recovery | None = None,
-    adventure: Adventure | None = None,
+    adventure: Adventure | None = None, tech: TechResolution | None = None,
 ) -> Investigation:
     final = finalize_momentum_roll(roll, burn=burn_choice is True)
     return Investigation(
         action_id=action_id, stage="awaiting_consequence", roll=roll,
         burn_choice=burn_choice, final=final, obligation=obligation_for(final, move_id),
-        move_id=move_id, approach=approach, recovery=recovery, adventure=adventure,
+        move_id=move_id, approach=approach, recovery=recovery, adventure=adventure, tech=tech,
     )
 
 
 def _finalize(
-    state: CampaignState, pending: Investigation, *, burn_choice: bool
+    state: CampaignState, pending: Investigation, *, burn_choice: bool | None
 ) -> tuple[CampaignState, TurnView]:
     investigation = _finalized_investigation(
-        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery, pending.adventure
+        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery, pending.adventure, pending.tech,
     )
     character = state.character.model_copy(update={"momentum": investigation.final.momentum})
     state = state.model_copy(update={"character": character})
@@ -812,6 +818,23 @@ def _choose_suffer(
     raise TurnRejected("Unsupported Endure choice")
 
 
+def _choose_tech(
+    state: CampaignState, pending: Investigation, operation: ChooseTech, dice: Callable[[int], int],
+) -> tuple[CampaignState, TurnView]:
+    tech = pending.tech
+    if pending.stage != "awaiting_tech" or tech is None or operation.choice not in tech.legal_choices:
+        raise TurnRejected("This action has no outstanding Tech choice")
+    replacement = press_tech_luck(tech.initial, dice) if operation.choice == "press_luck" else None
+    tech = tech.model_copy(update={
+        "choice": operation.choice, "choice_revision": state.revision, "replacement": replacement,
+    })
+    roll = replacement or tech.initial
+    pending = pending.model_copy(update={"tech": tech, "roll": roll})
+    if roll.burn_preview is not None:
+        return _pending_view(state, pending.model_copy(update={"stage": "awaiting_burn"}))
+    return _finalize(state, pending, burn_choice=None)
+
+
 def _start_adventure(
     state: CampaignState, action_id: str, proposal: AdventureProposal, engine: GameplayController,
 ) -> tuple[CampaignState, TurnView]:
@@ -825,6 +848,14 @@ def _start_adventure(
     if site is None or proposal.target_fact_id != target or target not in state.known_fact_ids:
         raise TurnRejected("The adventure move requires its known fixture target")
     supply = None
+    preparation = proposal if isinstance(proposal, SecureAdvantage) else None
+    if preparation and preparation.electronic_method is not None and not preparation.is_tech_context:
+        raise TurnRejected("Unsupported electronic context for this opportunity")
+    if proposal.required_modifier is not None and not (
+        preparation and preparation.is_tech_context and state.character.has_tech
+        and proposal.required_modifier == TECH_START
+    ):
+        raise TurnRejected("Unsupported applicable roll modification")
     if isinstance(proposal, SecureAdvantage):
         if getattr(site, _PREPARATIONS[target][0]) != "untried":
             raise TurnRejected("The preparation opportunity has already resolved")
@@ -844,7 +875,12 @@ def _start_adventure(
         supply = base = state.character.conditions.supply
 
     adventure = Adventure(proposal=proposal, roll_time_supply=supply)
-    state, roll = ordinary_roll(state, base, engine._dice_source)
+    state, roll = ordinary_roll(state, base, engine._dice_source, preparation=preparation)
+    if roll.tech_add is not None and roll.outcome == "weak_hit":
+        return _pending_view(state, Investigation(
+            action_id=action_id, move_id=move, stage="awaiting_tech", roll=roll, adventure=adventure,
+            tech=TechResolution(initial=roll, initial_revision=state.revision),
+        ))
     if roll.burn_preview:
         return _pending_view(state, Investigation(
             action_id=action_id, move_id=move, stage="awaiting_burn", roll=roll, adventure=adventure,

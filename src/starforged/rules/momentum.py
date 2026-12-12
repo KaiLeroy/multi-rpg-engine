@@ -10,6 +10,9 @@ from .action_roll import (
 )
 
 
+from .tech import TechAdd
+
+
 @dataclass(frozen=True, slots=True)
 class Momentum:
     current: int
@@ -81,6 +84,7 @@ class MomentumRoll:
     burn_preview: BurnPreview | None
     add_source: NextRollAdd | None = None
     add_used_revision: int | None = None
+    tech_add: TechAdd | None = None
 
     @property
     def action_die_cancelled(self) -> bool:

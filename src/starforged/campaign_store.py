@@ -8,11 +8,11 @@ from pathlib import Path
 from .rules.momentum import MomentumRoll
 from .turn import SECURE_ADVANTAGE, CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 7
-_ADDITIVE_SCHEMAS = {3, 4, 5, 6}
+_SCHEMA_VERSION = 8
+_ADDITIVE_SCHEMAS = {3, 4, 5, 6, 7}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-014 fixture at a new path."
+    "to resume it, or create an SF-015 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -22,7 +22,7 @@ def _recorded_rolls(view: TurnView) -> tuple[MomentumRoll | None, ...]:
     threshold = view.threshold
     quest = view.quest or (threshold.quest if threshold else None)
     return (
-        pending.roll if pending else None,
+        (pending.tech.initial if pending.tech else pending.roll) if pending else None,
         pending.suffer.roll if pending and pending.suffer else None,
         threshold.roll if threshold else None,
         quest.oath if quest else None,
@@ -97,17 +97,30 @@ class CampaignStore:
         threshold = state.threshold_pending
         quest = state.quest_pending or (threshold.quest if threshold else None)
         rolls = (
-            pending.roll if pending else None,
+            (pending.tech.initial if pending.tech else pending.roll) if pending else None,
             pending.suffer.roll if pending and pending.suffer else None,
             threshold.roll if threshold else None,
             quest.oath if quest else None,
             quest.follow_up_oath if quest else None,
         )
         spent = tuple(roll for roll in rolls if roll and roll.add_source)
-        if state.adventure_site is not None and state.revision > 0:
+        tech = pending.tech if pending else None
+        if state.revision > 0 and (state.adventure_site is not None or state.character.assets):
             receipt = cls._view_at(connection, state.revision)
             if receipt.next_roll_add != state.next_roll_add:
                 raise ValueError("Saved next-roll entitlement does not match the current receipt")
+            if receipt.assets != state.character.assets:
+                raise ValueError("Saved asset ownership does not match the current receipt")
+            if tech and (not receipt.investigation or receipt.investigation.tech != tech):
+                raise ValueError("Saved Tech history does not match the current receipt")
+        if tech:
+            initial = cls._view_at(connection, tech.initial_revision).investigation
+            if initial is None or initial.stage != "awaiting_tech" or initial.roll != tech.initial:
+                raise ValueError("Saved Tech throw does not match its initial receipt")
+            if tech.choice_revision is not None:
+                accepted = cls._view_at(connection, tech.choice_revision).investigation
+                if accepted is None or accepted.tech != tech:
+                    raise ValueError("Saved Tech choice does not match its receipt")
         if state.next_roll_add or spent:
             sources = {roll.add_source for roll in spent}
             if state.next_roll_add is not None:

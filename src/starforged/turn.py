@@ -16,6 +16,7 @@ from .rules.momentum import (
     finalize_momentum_roll,
 )
 from .rules.progress import ProgressChange, ProgressRollResult, ProgressTrack, Rank
+from .rules.tech import TECH_START
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
 
 HEAL = "starforged/moves/recover/heal"
@@ -66,7 +67,7 @@ type Obligation = Literal[
 ]
 type Approach = Literal["edge", "heart", "iron", "shadow", "wits"]
 type Amount = Annotated[int, Field(ge=1)]
-type Stage = Literal["awaiting_burn", "awaiting_consequence", "awaiting_cost", "awaiting_suffer", "awaiting_recovery", "awaiting_adventure", "unsupported", "completed"]
+type Stage = Literal["awaiting_tech", "awaiting_burn", "awaiting_consequence", "awaiting_cost", "awaiting_suffer", "awaiting_recovery", "awaiting_adventure", "unsupported", "completed"]
 type FactRole = Literal["scene", "clue", "complication", "threat", "access", "access_setback", "recovery_miss", "hearten_complication", "supply_obstacle", "adventure_setback"]
 
 
@@ -89,6 +90,11 @@ class CharacterEnding(TurnRecord):
         return self
 
 
+class AssetOwnership(TurnRecord):
+    asset_id: Literal["starforged/assets/path/tech"]
+    enabled_abilities: tuple[Literal["starforged/assets/path/tech/abilities/0"]]
+
+
 class Character(TurnRecord):
     character_id: Identifier
     edge: Stat
@@ -99,13 +105,20 @@ class Character(TurnRecord):
     conditions: Conditions
     momentum: Momentum
     ending: CharacterEnding | None = None
+    assets: tuple[AssetOwnership, ...] = ()
 
     @property
     def status(self) -> Literal["active", "dead", "lost"]:
         return self.ending.status if self.ending else "active"
 
+    @property
+    def has_tech(self) -> bool:
+        return any(TECH_START in asset.enabled_abilities for asset in self.assets)
+
     @model_validator(mode="after")
     def check_momentum_limits(self) -> "Character":
+        if len({asset.asset_id for asset in self.assets}) != len(self.assets):
+            raise ValueError("Owned assets must be unique")
         if self.momentum.applicable_impacts != len(self.conditions.impacts):
             raise ValueError("Momentum limits must match the character's personal impacts")
         return self
@@ -327,6 +340,13 @@ class SecureAdvantage(TurnRecord):
     target_fact_id: Identifier
     approach: Approach
     required_modifier: Identifier | None = None
+    electronic_method: Identifier | None = None
+
+    @property
+    def is_tech_context(self) -> bool:
+        return (self.target_fact_id, self.approach, self.electronic_method) == (
+            "maintenance_console", "wits", "configure",
+        )
 
 
 class Compel(TurnRecord):
@@ -356,6 +376,14 @@ class CheckGear(TurnRecord):
 
 type AdventureProposal = SecureAdvantage | Compel | CheckGear
 type AdventureChoice = Literal["momentum", "next_roll_add", "accept", "decline", "sacrifice_resources", "lose_momentum"]
+
+
+type TechChoice = Literal["keep", "press_luck"]
+
+
+class ChooseTech(Operation):
+    kind: Literal["choose_tech"] = "choose_tech"
+    choice: TechChoice
 
 
 class ChooseAdventure(Operation):
@@ -444,7 +472,7 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest | ChooseThreshold | ChooseAdventure, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest | ChooseThreshold | ChooseAdventure | ChooseTech, Field(discriminator="kind")
 ]
 
 
@@ -468,18 +496,20 @@ def obligation_for(result: FinalizedMomentumRoll, move_id: str = GATHER_INFORMAT
     return "threat_and_price"
 
 
-def validate_ordinary_roll(roll: MomentumRoll) -> None:
+def validate_ordinary_roll(roll: MomentumRoll, *, allow_tech: bool = False) -> None:
+    if roll.tech_add is not None and not allow_tech:
+        raise ValueError("Tech does not apply to this roll")
     original = roll.original
     first, second = original.challenge_dice
     basic = resolve_action_roll(action_die=original.action_die, challenge_die_1=first,
                                 challenge_die_2=second, base_value=original.base_value,
-                                adds=int(roll.add_source is not None))
+                                adds=int(roll.add_source is not None) + (roll.tech_add.amount if roll.tech_add else 0))
     if (roll.add_source is None) != (roll.add_used_revision is None) or (
         roll.add_source is not None and roll.add_used_revision <= roll.add_source.earned_revision
     ):
         raise ValueError("Invalid next-action add consumption")
     if roll != replace(evaluate_momentum(basic, roll.momentum), add_source=roll.add_source,
-                       add_used_revision=roll.add_used_revision):
+                       add_used_revision=roll.add_used_revision, tech_add=roll.tech_add):
         raise ValueError("Stored roll does not match original dice and authorized adds")
 
 
@@ -540,6 +570,39 @@ def endure_threshold_move(child: SufferResolution) -> ThresholdMove | None:
     return move
 
 
+class TechResolution(TurnRecord):
+    initial: MomentumRoll
+    initial_revision: Annotated[int, Field(ge=1)]
+    choice: TechChoice | None = None
+    choice_revision: Annotated[int, Field(ge=1)] | None = None
+    replacement: MomentumRoll | None = None
+
+    @computed_field
+    @property
+    def legal_choices(self) -> tuple[TechChoice, ...]:
+        return ("keep", "press_luck") if self.choice is None else ()
+
+    @model_validator(mode="after")
+    def check_throws(self) -> "TechResolution":
+        first = self.initial
+        validate_ordinary_roll(first, allow_tech=True)
+        if (first.tech_add is None or first.tech_add.amount != 1 or first.outcome != "weak_hit"
+            or (first.add_source and first.add_used_revision != self.initial_revision)):
+            raise ValueError("Tech reroll requires an initial weak hit with the starting add")
+        if ((self.choice is None) != (self.choice_revision is None)
+            or (self.choice_revision is not None and self.choice_revision != self.initial_revision + 1)
+            or (self.choice == "press_luck") != (self.replacement is not None)):
+            raise ValueError("Invalid Tech choice chronology")
+        second = self.replacement
+        if second is not None:
+            validate_ordinary_roll(second, allow_tech=True)
+            if (second.tech_add != replace(first.tech_add, amount=2)
+                or second.original.base_value != first.original.base_value or second.momentum != first.momentum
+                or second.add_source != first.add_source or second.add_used_revision != first.add_used_revision):
+                raise ValueError("Tech replacement must preserve roll-time inputs and replace only the Tech add")
+        return self
+
+
 class Investigation(TurnRecord):
     action_id: Identifier
     move_id: Literal[
@@ -565,10 +628,27 @@ class Investigation(TurnRecord):
     suffer: SufferResolution | None = None
     recovery: Recovery | None = None
     adventure: Adventure | None = None
+    tech: TechResolution | None = None
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "Investigation":
-        validate_ordinary_roll(self.roll)
+        validate_ordinary_roll(self.roll, allow_tech=True)
+        if self.roll.tech_add is not None:
+            proposal = self.adventure.proposal if self.adventure else None
+            if (not isinstance(proposal, SecureAdvantage) or not proposal.is_tech_context
+                or self.roll.tech_add.target_id != proposal.target_fact_id
+                or self.roll.tech_add.method != proposal.electronic_method
+                or (self.tech is None and (self.roll.tech_add.amount != 1 or self.roll.outcome == "weak_hit"))):
+                raise ValueError("Tech add requires its recorded eligible action and choice")
+        if self.tech is not None and self.roll != (self.tech.replacement or self.tech.initial):
+            raise ValueError("Active throw must match the committed Tech choice")
+        if (self.stage == "awaiting_tech") != bool(self.tech and self.tech.choice is None):
+            raise ValueError("Tech choice must match the pending stage")
+        if self.stage in {"awaiting_burn", "awaiting_tech"} and self.roll.tech_add and (
+            self.costs or self.adventure.effect or self.adventure.earned_add or self.adventure.choices
+            or self.adventure.momentum or self.adventure.selected or self.adventure.counteroffer
+        ):
+            raise ValueError("A pending Tech throw cannot have outcome effects")
         if self.adventure:
             proposal = self.adventure.proposal
             move = {"secure_advantage": SECURE_ADVANTAGE, "compel": COMPEL, "check_gear": CHECK_GEAR}[proposal.kind]
@@ -617,8 +697,9 @@ class Investigation(TurnRecord):
         elif self.stage == "awaiting_suffer":
             raise ValueError("A suffer choice needs a child resolution")
         eligible = self.roll.burn_preview is not None
-        if self.stage == "awaiting_burn":
-            if not eligible or any(item is not None for item in (self.burn_choice, self.final, self.obligation)):
+        if self.stage in {"awaiting_burn", "awaiting_tech"}:
+            if ((self.stage == "awaiting_burn" and not eligible)
+                or any(item is not None for item in (self.burn_choice, self.final, self.obligation))):
                 raise ValueError("Invalid pending burn checkpoint")
         else:
             if eligible != (self.burn_choice is not None):
@@ -859,6 +940,20 @@ class CampaignState(TurnRecord):
                 )
             ):
                 raise ValueError("Resistance must use its recorded meter or stored stat")
+            if adventure and isinstance(adventure.proposal, SecureAdvantage):
+                proposal = adventure.proposal
+                expected_tech = self.character.has_tech and proposal.is_tech_context
+                if expected_tech and self.pending.stage in {"awaiting_burn", "awaiting_tech"} and (
+                    self.adventure_site.preparation != "untried"
+                ):
+                    raise ValueError("Preparation cannot commit before the Tech outcome")
+                if (expected_tech != (self.pending.roll.tech_add is not None)
+                    or (expected_tech and proposal.target_fact_id not in known)):
+                    raise ValueError("Tech roll must match owned ability and the established context")
+            if self.pending.tech and (
+                (self.pending.tech.choice_revision or self.pending.tech.initial_revision) > self.revision
+            ):
+                raise ValueError("Tech history cannot reference a future revision")
             if self.pending.roll.original.base_value != base:
                 raise ValueError("Pending roll must use the character's stored stat")
             expected = self.pending.cost_momentum or (adventure and adventure.momentum) or (recovery and recovery.momentum) or (
@@ -964,22 +1059,51 @@ class TurnView(TurnRecord):
     quest: QuestCheckpoint | None = None
     threshold: ThresholdCheckpoint | None = None
     character_status: Literal["active", "dead", "lost"] = "active"
+    assets: tuple[AssetOwnership, ...] = ()
     next_roll_add: NextRollAdd | None = None
     adventure_site: AdventureSite | None = None
     ending: CharacterEnding | None = None
 
+
+    @model_validator(mode="after")
+    def check_tech_view(self) -> "TurnView":
+        move = self.investigation
+        if move and move.roll.tech_add is not None:
+            if not any(TECH_START in asset.enabled_abilities for asset in self.assets):
+                raise ValueError("Tech receipt requires the owned starting ability")
+            if move.tech and (move.tech.choice_revision or move.tech.initial_revision) > self.revision:
+                raise ValueError("Tech receipt cannot reference a future decision")
+        return self
 
 class TurnEvent(TurnRecord):
     operation: TurnOperation
     previous_momentum: int
     view: TurnView
 
+    @model_validator(mode="after")
+    def check_tech_operation(self) -> "TurnEvent":
+        tech = self.view.investigation.tech if self.view.investigation else None
+        if tech:
+            if self.view.revision == tech.initial_revision and (
+                not isinstance(self.operation, StartAction) or self.operation.action_id != self.view.action_id
+                or self.operation.proposal != self.view.investigation.adventure.proposal
+            ):
+                raise ValueError("Tech history must preserve its original action")
+            if self.view.revision == tech.choice_revision and (
+                not isinstance(self.operation, ChooseTech) or self.operation.action_id != self.view.action_id
+                or self.operation.choice != tech.choice
+            ):
+                raise ValueError("Tech history must preserve its committed choice")
+        return self
+
 
 def research_fixture(
     campaign_id: str, character_id: str, *, with_access: bool = False, with_recovery: bool = False,
     threshold_context: ThresholdContext | None = None, with_adventure: bool = False,
+    with_tech: bool = False,
 ) -> CampaignState:
     """Test-only scene and character, independent of the final scenario canon."""
+    with_adventure = with_adventure or with_tech
     access_facts = (
         Fact(fact_id="service_hatch", role="scene", text="The service hatch is partially jammed."),
         Fact(fact_id="hatch_risk", role="scene", text="The guide rail can bind, wasting time or repair supplies. Forcing it could strain your arm or rattle your resolve."),
@@ -1013,6 +1137,8 @@ def research_fixture(
         character=Character(
             character_id=character_id, edge=2, heart=2, iron=1, shadow=1, wits=3,
             conditions=Conditions(), momentum=Momentum(2),
+            assets=(AssetOwnership(asset_id="starforged/assets/path/tech",
+                                   enabled_abilities=(TECH_START,)),) if with_tech else (),
         ),
         facts=(
             Fact(fact_id="terminal", role="scene", text="A powered research terminal stands at the lab entrance."),
