@@ -130,6 +130,10 @@ const $ = (id) => document.getElementById(id);
 let campaign, current, processing=null, busy=false, ready=false;
 const writing=()=>busy||Boolean(processing);
 const label = (value) => value.replaceAll("_"," ");
+const choiceLabels={suffer_travel_cost:"Suffer a cost en route",face_waypoint_peril:"Face a peril at the waypoint",
+  suffer_decisive_cost:"Take a suffer cost to secure the objective",cost_momentum:"Lose Momentum (−2)",
+  cost_supply:"Sacrifice Resources (−2)",confirm_advance:"Spend experience and advance"};
+
 function node(tag,text){const e=document.createElement(tag); e.textContent=text; return e}
 function button(text,call){const e=node("button",text);e.type="button";e.disabled=writing();e.addEventListener("click",call);return e}
 function status(text,error=false){$("status").textContent=text;$("status").classList.toggle("error",error)}
@@ -194,7 +198,7 @@ function render(){
   $("journal").replaceChildren(...(entries.length?entries:[node("p",alpha?alpha.situation+" Describe what you want to do.":"You are at the station’s arrival deck. Describe what you want to do.")]));
   $("journal").scrollTop=$("journal").scrollHeight;
   $("debug").textContent=JSON.stringify({move:newest,quest:view.quest,oracle:world.oracle,revision:view.revision,open_ruling:alpha?.checkpoint,oracle_draws:alpha?.oracle_draws},null,2);
-  $("choices").replaceChildren(...(!active_input?view.choices.map(choice=>button(label(choice),()=>send(choice))):[]));
+  $("choices").replaceChildren(...(!active_input?view.choices.map(choice=>button(choiceLabels[choice]||label(choice),()=>send(choice))):[]));
   $("retry-controls").replaceChildren(...(active_input?[button("Retry saved input",()=>recover("retry",active_input)),button("Set aside input",()=>recover("set-aside",active_input))]:
     !view.choices.length&&["awaiting_consequence","oracle_question","oracle_drawn","threshold_ready"].includes(view.stage)?
     [button("Resume pending action",()=>send("resume"))]:[]));

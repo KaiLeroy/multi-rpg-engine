@@ -102,9 +102,11 @@ class AssetOwnership(TurnRecord):
 
     @model_validator(mode="after")
     def check_abilities(self):
-        if (len(set(self.enabled_abilities)) != len(self.enabled_abilities)
+        if (not self.enabled_abilities or len(set(self.enabled_abilities)) != len(self.enabled_abilities)
             or any(not ability.startswith(self.asset_id + "/abilities/") for ability in self.enabled_abilities)):
             raise ValueError("Enabled abilities must uniquely belong to the owned asset")
+        if self.asset_id == TECH_START.rsplit("/abilities/", 1)[0] and self.enabled_abilities != (TECH_START,):
+            raise ValueError("Only Tech's starting ability is executable")
         return self
 
 

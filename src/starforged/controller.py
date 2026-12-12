@@ -210,6 +210,13 @@ class GameplayController:
         if state.world:
             if state.world.oracle:
                 raise TurnRejected("Resolve the outstanding oracle before starting another action")
+            if state.alpha and isinstance(proposal, AskWorld) and proposal.question and proposal.question.table_id:
+                if self._reference is None:
+                    raise TurnRejected("Load the pinned rules before selecting an oracle table")
+                try:
+                    self._reference.percentile_table(proposal.question.table_id)
+                except (KeyError, TypeError, ValueError):
+                    raise TurnRejected("The proposed oracle needs an unsupported official table procedure") from None
             if isinstance(proposal, WorldQuest):
                 return _quest_view(*start_world_quest(state, operation.action_id, proposal, self._dice_source))
             if isinstance(proposal, WorldMove):
@@ -967,11 +974,9 @@ def _continue_oracle(
                 raise TurnRejected("Load the pinned data before drawing this core table")
             if state.alpha:
                 try:
-                    table = engine._reference.get(question.table_id, expected_type="oracle_rollable")
-                    if table.get("dice") != "1d100" or "/pay_the_price" in question.table_id:
-                        raise ValueError
+                    rows = engine._reference.percentile_table(question.table_id)
                     roll = roll_percentile(dice_source=engine._dice_source)
-                    answer = engine._reference.percentile_row(question.table_id, roll.value)["text"]
+                    answer = next(row["text"] for row in rows if row["min"] <= roll.value <= row["max"])
                 except (KeyError, TypeError, ValueError):
                     raise TurnRejected("This draw requires an unsupported oracle table or result") from None
             else:

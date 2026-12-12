@@ -32,19 +32,22 @@ def generate_open(transport, state, context):
     known = {item.name.strip().casefold() for item in state.world.entities}
     known.add(context.place.name.casefold())
     seed = dict(state.alpha.seeds)[place]
+    first_scene = not state.world.generated
     for repair in (False, True):
         output = transport.ask("generate", (
             "Interpret committed oracle results into a local situation with actionable, reusable physical facts, "
             "people and plausible nearby destinations. Use only the draft schema. Do not send IDs, links, "
             "a copy of the current place, or repeat established entries. Mark secret properties private. "
             "Open scenes can vary in size. Only propose useful new details. Do not solve a player task."
+            + (" The launch needs at least one actionable destination." if first_scene else "")
             + (" The previous draft repeated a name or had conflicting properties. Submit distinct names and unique property keys." if repair else "")
         ), {"place": context.place.model_dump(mode="json"), "established": sorted(known),
             "truths": state.alpha.truths, "sector": state.alpha.sector,
             "situation": state.alpha.situation, "oracle_draws": [item.model_dump(mode="json") for item in seed]},
             TypeAdapter(SceneDraft))
         names = [item.name.strip().casefold() for item in (*output.local, *output.destinations)]
-        if not all(names) or len(names) != len(set(names)) or known.intersection(names):
+        if (not all(names) or len(names) != len(set(names)) or known.intersection(names)
+            or (first_scene and not output.destinations)):
             continue
         try:
             return GenerateScene(

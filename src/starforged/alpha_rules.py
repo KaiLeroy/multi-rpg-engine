@@ -1,7 +1,5 @@
 """Bounded composed rules for open campaigns. Values come from pinned move text."""
 
-from dataclasses import replace
-
 from .alpha_setup import EXPLORER, PLAYABLE_ASSETS, SCAVENGER, WEAPON_MASTER, owned
 from .alpha_state import AlphaCheckpoint, AlphaTrack
 from .ordinary import ordinary_roll
@@ -112,8 +110,8 @@ def _recover(state, move_id):
     if marked:
         condition = condition.clear(impact, authorized=True)
     condition = condition.gain(meter, reduced if marked else amount).state
-    return _character(state, conditions=condition, momentum=replace(
-        state.character.momentum, applicable_impacts=len(condition.impacts)))
+    return _character(state, conditions=condition, momentum=state.character.momentum.with_applicable_impacts(
+        len(condition.impacts)))
 
 
 def _effect(state, cp):
@@ -124,8 +122,7 @@ def _effect(state, cp):
     if cp.proposal.ability_id in _EXPERIMENTAL and (strong or weak):
         state = _gain(state, 1)
         if cp.proposal.ability_id.startswith(SCAVENGER) and strong and cp.accepted.roll.original.match:
-            state = _alpha(_gain(state, 2), discoveries_ticks=state.alpha.discoveries_ticks + 2)
-            return _await(state, cp, issue="The Scavenger discovery needs a named finding before recovery choices.")
+            return _await(state, cp, issue="The Scavenger discovery needs a unique finding before its reward.")
     if mid == ENTER:
         if strong:
             return _finished(_alpha(_gain(state, 2), in_control=True), cp)
@@ -145,11 +142,13 @@ def _effect(state, cp):
     if mid == UNDERTAKE:
         if strong:
             return _finished(_travel(state, cp), cp)
-        return _await(state, cp, issue=("Choose a peril at the waypoint or suffer costs before marking progress."
-                                       if weak else "The expedition is waylaid. Pay the Price."))
+        if weak:
+            return _await(state, cp, "suffer_travel_cost", "face_waypoint_peril")
+        return _await(state, cp, issue="The expedition is waylaid. Pay the Price.")
     if mid == WAYPOINT:
         if _owned(state, f"{EXPLORER}/abilities/0") and (strong or weak):
             state = _gain(state, 1)
+            cp = cp.model_copy(update={"applied_abilities": (f"{EXPLORER}/abilities/0",)})
         if strong:
             return _await(state, cp, "find_opportunity", "mark_expedition")
         return _await(_gain(state, 1) if weak else state, cp,
@@ -186,7 +185,8 @@ def _continuation(state, request, engine):
         raise TurnRejected("Finish the recorded move before attempting another")
     choice = request.choice
     if cp.unresolved:
-        if cp.progress_roll or cp.unresolved.startswith("The Scavenger discovery"):
+        if ((cp.progress_roll and not (cp.proposal.move_id == FINISH and cp.outcome == "weak_hit"))
+            or cp.unresolved.startswith("The Scavenger discovery")):
             raise TurnRejected(cp.unresolved)
         plan = request.setback
         if choice != "resolve_setback" or plan is None or not all(
@@ -209,6 +209,8 @@ def _continuation(state, request, engine):
             return _await(state, cp, "restore_supply")
         if cp.proposal.move_id == HEARTEN and cp.accepted.outcome == "weak_hit":
             state = _character(state, momentum=state.character.momentum.lose(1).momentum)
+        if cp.proposal.move_id == FINISH:
+            return _finish_expedition(state, cp, reduced=True)
         return _finished(state, cp)
     if choice not in cp.choices:
         raise TurnRejected("Choose an available continuation for the recorded move")
@@ -216,6 +218,22 @@ def _continuation(state, request, engine):
         accepted = finalize_momentum_roll(cp.roll, burn=choice == "burn")
         return _effect(_character(state, momentum=accepted.momentum),
                        cp.model_copy(update={"accepted": accepted, "outcome": accepted.outcome}))
+    if choice == "face_waypoint_peril":
+        return _await(state, cp, issue="Establish a peril at the waypoint before marking progress.")
+    if choice in {"suffer_travel_cost", "suffer_decisive_cost"}:
+        return _await(state, cp, "cost_momentum", "cost_supply")
+    if choice in {"cost_momentum", "cost_supply"}:
+        if choice == "cost_momentum":
+            state = _character(state, momentum=state.character.momentum.lose(2).momentum)
+        else:
+            state = _supply_cost(state)
+        if request.move_id == UNDERTAKE:
+            state = _travel(state, cp)
+        else:
+            combat = state.alpha.combat.model_copy(update={"status": "completed"})
+            state = _alpha(state, combat=combat, in_control=False)
+            state = state.model_copy(update={"world": evidence(state.world, cp.action_id)})
+        return _finished(state, cp)
     if choice == "take_momentum":
         state = _gain(state, 2)
     elif choice == "take_control":
@@ -235,12 +253,7 @@ def _continuation(state, request, engine):
     elif choice == "lose_momentum":
         state = _character(state, momentum=state.character.momentum.lose(2).momentum)
     elif choice == "sacrifice_resources":
-        condition = state.character.conditions
-        if condition.supply < 2:
-            raise TurnRejected("Insufficient supply for this option. Choose Lose Momentum.")
-        after = condition.sacrifice_resources(2, authorized=True).state
-        state = _character(state, conditions=after, momentum=replace(
-            state.character.momentum, applicable_impacts=len(after.impacts)))
+        state = _supply_cost(state)
     elif choice == "find_inspiration":
         state = _gain(state, 1)
         state = _alpha(state, inspirations=(*state.alpha.inspirations, cp.proposal.target_id))
@@ -255,6 +268,28 @@ def _continuation(state, request, engine):
     elif choice == "confirm_advance":
         state = _purchase(state, cp.proposal, engine._reference)
     return _finished(state, cp)
+
+
+def _supply_cost(state):
+    condition = state.character.conditions
+    if condition.supply < 2:
+        raise TurnRejected("Insufficient supply for this option. Choose Lose Momentum.")
+    after = condition.sacrifice_resources(2, authorized=True).state
+    return _character(state, conditions=after, momentum=state.character.momentum.with_applicable_impacts(
+        len(after.impacts)))
+
+
+def _finish_expedition(state, cp, *, reduced=False):
+    record = state.alpha.expedition
+    index = list(Rank).index(record.track.rank)
+    reward = (_REWARDS[list(Rank)[index - 1]] if index else 0) if reduced else _REWARDS[record.track.rank]
+    explorer = f"{EXPLORER}/abilities/0"
+    if _owned(state, explorer):
+        reward += 1
+        cp = cp.model_copy(update={"applied_abilities": (explorer,)})
+    state = _alpha(state, expedition=record.model_copy(update={"status": "completed"}),
+                   discoveries_ticks=state.alpha.discoveries_ticks + reward)
+    return _finished(state.model_copy(update={"world": evidence(state.world, cp.action_id)}), cp)
 
 
 def _purchase(state, proposal, reference):
@@ -274,6 +309,7 @@ def _purchase(state, proposal, reference):
             raise TurnRejected("That upgrade has no executable alpha branch")
         new = existing.model_copy(update={"enabled_abilities": (*existing.enabled_abilities, ability)})
     else:
+        _ground(state, proposal)
         if proposal.ability_id:
             raise TurnRejected("New assets begin with the published enabled abilities")
         new = owned(reference, asset_id)
@@ -319,15 +355,17 @@ def resolve_alpha(state, action_id, proposal, engine):
                 outcome = "weak_hit"
         cp = cp.model_copy(update={"progress_roll": result, "outcome": outcome})
         if outcome == "strong_hit":
-            state = _alpha(state, **{family: record.model_copy(update={"status": "completed"})})
-            if mid == DECISIVE:
-                return _finished(_gain(state, 1), cp)
-            extra = int(_owned(state, f"{EXPLORER}/abilities/0"))
-            return _finished(_alpha(state, discoveries_ticks=state.alpha.discoveries_ticks +
-                                    _REWARDS[record.track.rank] + extra), cp)
+            if mid == FINISH:
+                return _finish_expedition(state, cp)
+            state = _alpha(state, combat=record.model_copy(update={"status": "completed"}))
+            state = state.model_copy(update={"world": evidence(state.world, cp.action_id)})
+            return _finished(_gain(state, 1), cp)
+        if outcome == "weak_hit":
+            if mid == FINISH:
+                return _await(state, cp, issue="Establish the unforeseen expedition complication before the reduced reward.")
+            return _await(_alpha(state, in_control=False), cp, "suffer_decisive_cost")
         if mid == DECISIVE and outcome == "miss":
             state = _alpha(state, combat=record.model_copy(update={"status": "failed"}), in_control=False)
-        # Branches with new player decisions or nonstandard tables remain explicit.
         return _await(state, cp, issue="This progress outcome requires a continuation outside the supported branches.")
     if mid in (DEVELOP, BOND):
         npc = _target(state, proposal.target_id, "npc")
@@ -418,6 +456,7 @@ def resolve_alpha(state, action_id, proposal, engine):
                 for ground in proposal.grounds))):
             raise TurnRejected("The established fiction does not support that ability trigger")
         add = 1
+        cp = cp.model_copy(update={"applied_abilities": (proposal.ability_id,)})
     state, rolled = ordinary_roll(state, base, engine._dice_source, ability_add=add)
     cp = cp.model_copy(update={"roll": rolled})
     if rolled.burn_preview:

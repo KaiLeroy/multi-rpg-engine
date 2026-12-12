@@ -124,8 +124,13 @@ class OpenProvider:
 
 def test_two_open_campaigns_and_saved_composed_play(monkeypatch):
     # Different dice types run through the same live adapter and native engine.
+    forced_dice = []
+
+    def dice(sides):
+        return forced_dice.pop(0) if forced_dice else 6 if sides == 6 else 1
+
     monkeypatch.setattr(web, "GameplayController", lambda store, **kwargs:
-                        GameplayController(store, dice_source=lambda sides: 6 if sides == 6 else 1, **kwargs))
+                        GameplayController(store, dice_source=dice, **kwargs))
     fake = OpenProvider()
     with fake_server(fake) as url, TestClient(web.app, base_url=ORIGIN) as client:
         settings = client.put("/api/ai/settings", headers=HEADERS, json={"revision": 0,
@@ -205,6 +210,7 @@ def test_two_open_campaigns_and_saved_composed_play(monkeypatch):
         fight = send("Fight the courier")
         assert fight["alpha"]["checkpoint"]["experimental"]
         assert fight["alpha"]["checkpoint"]["roll"]["original"]["adds"] == 1
+        assert fight["alpha"]["checkpoint"]["applied_abilities"] == [WEAPON_MASTER + "/abilities/0"]
         send("Strike with my weapon")
         finished = send("Seize the combat objective")
         assert finished["alpha"]["checkpoint"]["outcome"] == "strong_hit"
@@ -217,3 +223,28 @@ def test_two_open_campaigns_and_saved_composed_play(monkeypatch):
         assert state.alpha.spent_experience == 2
         assert client.get(root).json()["view"]["revision"] == current["view"]["revision"]
         assert len(state.alpha.seeds) >= 2
+
+        # A weak expedition is checkpointed before travel or payment. The player's chosen
+        # suffer cost completes it once and does not draw the ordinary roll again.
+        forced_dice[:] = [6, 1, 10]
+        current = client.get(harbor).json()
+        original_location = current["view"]["world"]["location_id"]
+
+        def harbor_step(identity, text):
+            nonlocal current
+            response = client.post(harbor + "/input", json={"input_id": identity,
+                                   "expected_revision": current["view"]["revision"], "text": text})
+            assert response.status_code == 200, response.text
+            current = response.json()
+            return current["view"]
+
+        weak = harbor_step("weak-travel", "Scout the wreck")
+        assert weak["alpha"]["checkpoint"]["outcome"] == "weak_hit"
+        assert weak["world"]["location_id"] == original_location
+        assert weak["alpha"]["tracks"][0]["track"]["ticks"] == 0 and not forced_dice
+        assert harbor_step("choose-travel-cost", "Suffer travel cost")["choices"] == ["cost_momentum", "cost_supply"]
+        after_cost = harbor_step("pay-travel-cost", "Cost supply")
+        assert after_cost["character"]["supply"] == 3
+        assert after_cost["world"]["location_id"] != original_location
+        assert after_cost["alpha"]["tracks"][0]["track"]["ticks"] == 8
+        assert after_cost["alpha"]["checkpoint"]["roll"] == weak["alpha"]["checkpoint"]["roll"]

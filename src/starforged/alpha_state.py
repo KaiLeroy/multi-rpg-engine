@@ -1,6 +1,8 @@
 """Additive state for open campaigns and their source-linked checkpoints."""
 
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from .rules.conditions import VehicleCondition
 from .rules.momentum import MomentumRoll, FinalizedMomentumRoll
@@ -37,6 +39,7 @@ class AlphaCheckpoint(WorldRecord):
     choices: tuple[str, ...] = ()
     unresolved: str | None = None
     experimental: bool = False
+    applied_abilities: tuple[EntityId, ...] = ()
 
 
 class AlphaState(WorldRecord):
@@ -51,8 +54,8 @@ class AlphaState(WorldRecord):
     combat: AlphaTrack | None = None
     in_control: bool = False
     connections: tuple[AlphaTrack, ...] = ()
-    discoveries_ticks: int = 0
-    bonds_ticks: int = 0
+    discoveries_ticks: Annotated[int, Field(ge=0)] = 0
+    bonds_ticks: Annotated[int, Field(ge=0)] = 0
     inspirations: tuple[EntityId, ...] = ()
-    spent_experience: int = 0
+    spent_experience: Annotated[int, Field(ge=0)] = 0
     latest: AlphaCheckpoint | None = None
