@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task is [SF-019 — Setup fixes, durable local configuration and ZIP-compatible updater](tasks/SF-019.md). After review, install this milestone once from ZIP, import an existing campaign, verify remembered credentials across restart, and try the explicit OpenRouter probe. Then play The Silent Station and evaluate contextual plausibility, variety, unexpected interactions and enjoyment before expanding mechanics.
+Current task is [SF-020 — Provider inference defaults and live playtest recovery](tasks/SF-020.md). After review, update from verified main, clear any inherited inference limits, and retry the saved Silent Station input with the selected model and route. Evaluate the actual provider behavior and play experience before expanding mechanics.

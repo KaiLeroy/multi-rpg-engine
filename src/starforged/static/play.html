@@ -41,6 +41,7 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 <header><div><p>Starforged</p><h1>The Silent Station</h1></div><div class="head-actions"><p id="provider">Checking mode…</p><button id="open-ai-settings" type="button">AI settings</button></div></header>
 <form id="open-form"><label for="campaign">Campaign</label><input id="campaign" required pattern="[a-z0-9][a-z0-9-]{0,47}" maxlength="48" value="silent-station" aria-describedby="campaign-help"><button class="primary">Start or resume</button><small id="campaign-help">A new name creates a separate save.</small></form>
 <p id="status" role="status" aria-live="polite"></p>
+<p class="muted"><span id="processing-phase" role="status"></span> <span id="processing-elapsed"></span></p>
 <div id="play" hidden>
 <section aria-labelledby="journal-heading">
 <h2 id="journal-heading">Journal</h2>
@@ -79,7 +80,7 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 <label>Exact routing tag<input id="ai-route" maxlength="160" placeholder="Blank = automatic routing"></label>
 <label>Provider fallbacks<select id="ai-fallback"><option value="">Default (strict when pinned)</option><option value="false">Disabled</option><option value="true">Allowed</option></select></label>
 </div>
-<p id="model-info" class="muted"></p><p id="endpoint-info" class="muted"></p><p id="catalogue-status" role="status" class="muted"></p>
+<p id="model-count" class="muted"></p><p id="model-info" class="muted"></p><p id="endpoint-info" class="muted"></p><p id="catalogue-status" role="status" class="muted"></p>
 </div>
 <div class="wide" id="key-field"><label for="ai-key">API key <small id="key-status"></small></label>
 <input id="ai-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Enter only to replace">
@@ -87,30 +88,36 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 <label id="remember-key-field"><span><input id="remember-ai-key" type="checkbox"> Remember API key on this Windows account</span></label>
 <small id="key-help">Browser-entered keys stay in memory unless remembered. A scoped environment key can be used after restart or reset.</small></div>
 </div>
+<div id="inference-defaults">
+<p id="limit-note" class="muted"></p>
+<button type="button" id="use-provider-defaults">Use provider defaults</button>
+</div>
 <details id="ai-advanced"><summary>Advanced request settings</summary>
 <div class="settings-grid">
-<label>Timeout (seconds)<input id="ai-timeout" type="number" min="1" max="90" step="any" required></label>
-<label>Output tokens<input id="ai-tokens" type="number" min="128" max="8000" required></label>
-<label>Context characters<input id="ai-context" type="number" min="8000" max="160000" required></label>
+<label>Request duration (seconds)<input id="ai-timeout" type="number" step="any" placeholder="Unlimited by app"></label>
+<label>Output tokens<input id="ai-tokens" type="number" min="1" placeholder="Provider default"></label>
+<label>Context characters<input id="ai-context" type="number" min="1" placeholder="Unlimited by app"></label>
 <label>Response format<select id="ai-format"><option value="json_object">JSON object</option><option value="json_schema">JSON schema</option><option value="none">No wire format preference</option></select></label>
 </div></details>
 <div class="settings-buttons"><button class="primary" id="save-ai-settings">Save settings</button><button type="button" id="test-ai">Test saved connection</button><button type="button" id="reset-ai">Reset to startup settings</button></div>
-<small>Testing sends one completion and may use the configured output-token budget, including reasoning tokens. It may use paid API credits.</small>
+<small>Testing sends one completion using the saved settings and may use paid API credits.</small>
+<small id="probe-elapsed"></small>
 <p id="settings-status" role="status" aria-live="polite"></p>
 </form></dialog>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-let campaign, current, busy=false, ready=false;
+let campaign, current, processing=null, busy=false, ready=false;
+const writing=()=>busy||Boolean(processing);
 const label = (value) => value.replaceAll("_"," ");
 function node(tag,text){const e=document.createElement(tag); e.textContent=text; return e}
-function button(text,call){const e=node("button",text);e.type="button";e.disabled=busy;e.addEventListener("click",call);return e}
+function button(text,call){const e=node("button",text);e.type="button";e.disabled=writing();e.addEventListener("click",call);return e}
 function status(text,error=false){$("status").textContent=text;$("status").classList.toggle("error",error)}
 async function api(path,body){
   const opts={cache:"no-store"};
   if(body!==undefined){opts.method="POST";opts.headers={"Content-Type":"application/json"};opts.body=JSON.stringify(body)}
   const res=await fetch(path,opts);const data=await res.json();
-  if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"The request could not be accepted.");
+  if(!res.ok)throw new Error(failureText(data.detail,"The request could not be accepted."));
   return data;
 }
 const path=()=>"/api/play/"+encodeURIComponent(campaign);
@@ -146,15 +153,63 @@ function render(){
     !view.choices.length&&["awaiting_consequence","oracle_question","oracle_drawn","threshold_ready"].includes(view.stage)?
     [button("Resume pending action",()=>send("resume"))]:[]));
   $("intent-form").hidden=Boolean(active_input||view.choices.length||view.ending);
-  document.querySelectorAll("#intent-form button,#intent").forEach(e=>e.disabled=busy);
+  document.querySelectorAll("#intent-form button,#intent").forEach(e=>e.disabled=writing());
 }
+const phases={processing:"Processing input",generate:"Generating the scene",adjudicate:"Adjudicating the action",
+  consequence:"Resolving the consequence",interpret:"Interpreting the oracle",narrate:"Writing narration"};
+const seconds=ms=>Math.floor(ms/1000)+"s";
+function failureText(detail,fallback){
+  if(typeof detail==="string")return detail;
+  if(!detail||typeof detail.message!=="string")return fallback;
+  const {phase,elapsed_ms,finish_reason,completion_tokens,reasoning_tokens,response_model,serving_provider,output_tokens,
+    context_chars,timeout_seconds}=detail;
+  if(!phase)return detail.message;
+  return detail.message+" "+(phases[phase]||"Connection test")+" · "+seconds(elapsed_ms??0)+
+    (detail.reachable?" · Provider responded":"")+
+    " · finish "+(finish_reason??"unknown")+" · completion tokens "+(completion_tokens??"unknown")+
+    " · reasoning tokens "+(reasoning_tokens??"unknown")+" · model "+(response_model??"unreported")+
+    " · provider "+(serving_provider??"unreported")+" · output limit "+(output_tokens??"provider default")+
+    " · context limit "+(context_chars??"none")+" · duration limit "+(timeout_seconds??"none");
+}
+let workStarted=null, progressFetch=false;
+function showProcessing(){
+  const phase=processing?(phases[processing.phase]||phases.processing):
+    workStarted===null?"":"Waiting for the local server";
+  if($("processing-phase").textContent!==phase)$("processing-phase").textContent=phase;
+  $("processing-elapsed").textContent=processing?seconds(processing.elapsed_ms):
+    workStarted===null?"":seconds(performance.now()-workStarted);
+}
+async function pollProcessing(){
+  if(!campaign||progressFetch)return;
+  progressFetch=true;
+  const target=path();
+  try{
+    const result=await api(target+"/progress");
+    if(target!==path())return;
+    const wasProcessing=Boolean(processing);
+    processing=result.processing;
+    if(wasProcessing&&!processing&&!busy){
+      const refreshed=await api(target);
+      if(target===path()&&!busy)current=refreshed;
+    }
+    if(target===path()&&wasProcessing!==Boolean(processing))render();
+  }catch{
+    // Transient polling failures do not say whether the original request stopped.
+  }finally{progressFetch=false;showProcessing()}
+}
+setInterval(pollProcessing,1000);
 async function work(call,message,requiresAI=true){
-  if(busy)return;
+  if(writing())return;
   if(requiresAI&&!ready){status("Configure the provider in AI settings before sending an action.",true);return}
-  busy=true;render();status(message);
-  try{current=await call();status("Saved · revision "+current.view.revision);return true}
+  busy=true;workStarted=performance.now();render();status(message);showProcessing();
+  try{
+    current=await call();
+    status(current.provider_warning?failureText(current.provider_warning,"Narration unavailable.")+
+      " The checkpoint is saved. You can retry narration.":"Saved · revision "+current.view.revision,Boolean(current.provider_warning));
+    return true;
+  }
   catch(error){status(error.message,true);try{current=await api(path())}catch{}return false}
-  finally{busy=false;render()}
+  finally{busy=false;workStarted=null;showProcessing();render();void pollProcessing()}
 }
 async function send(text){
   if(!text||!current)return;
@@ -164,7 +219,7 @@ async function send(text){
 }
 async function recover(operation,id){await work(()=>api(path()+"/"+operation+"/"+encodeURIComponent(id),{}),"Resuming saved checkpoint…",operation!=="set-aside")}
 $("open-form").addEventListener("submit",async e=>{
-  e.preventDefault();if(busy)return;campaign=$("campaign").value.trim();
+  e.preventDefault();if(writing())return;campaign=$("campaign").value.trim();
   await work(()=>api(path()+"/start",{}),"Opening campaign…",false);if(current)confirmSave();
 });
 $("intent-form").addEventListener("submit",e=>{e.preventDefault();send($("intent").value.trim())});
@@ -182,29 +237,22 @@ async function settingsApi(suffix,method="GET",body){
   const opts={method, cache:"no-store"};
   if(body!==undefined){opts.headers={"Content-Type":"application/json","X-Starforged-Settings":"1"};opts.body=JSON.stringify(body)}
   const response=await fetch("/api/ai/"+suffix,opts);const data=await response.json();
-  if(!response.ok){
-    const detail=data.detail;
-    if(detail&&typeof detail.message==="string"){
-      const diagnostic=detail.reachable?" Provider responded, but the structured test did not pass. "+
-        "Finish: "+(detail.finish_reason??"unknown")+" · completion tokens "+(detail.completion_tokens??"unknown")+
-        " · reasoning tokens "+(detail.reasoning_tokens??"unknown")+".":"";
-      throw new Error(detail.message+diagnostic);
-    }
-    throw new Error(typeof detail==="string"?detail:"AI settings request failed.");
-  }
+  if(!response.ok)throw new Error(failureText(data.detail,"AI settings request failed."));
   return data;
 }
 function serviceFields(){
   const service=$("ai-service").value;
   $("custom-url-field").hidden=service!=="custom";$("openrouter-catalogue").hidden=service!=="openrouter";
-  for(const id of ["model-field","key-field","ai-advanced"])$(id).hidden=service==="scripted";
+  for(const id of ["model-field","key-field","ai-advanced","inference-defaults"])$(id).hidden=service==="scripted";
   renderCatalogues();
 }
 function setForm(config){
   savedAI=config;const settings=config.settings;
   for(const [id,value] of Object.entries({service:settings.service,url:settings.base_url,model:settings.model,
     route:settings.route,fallback:settings.allow_fallbacks===null?"":String(settings.allow_fallbacks),
-    timeout:settings.timeout,tokens:settings.output_tokens,context:settings.context_chars,format:settings.response_format}))$("ai-"+id).value=value;
+    timeout:settings.timeout,tokens:settings.output_tokens,context:settings.context_chars,format:settings.response_format}))$("ai-"+id).value=value??"";
+  const limited=[settings.timeout,settings.output_tokens,settings.context_chars].some(value=>value!==null);
+  $("limit-note").textContent=limited?"Limits are active, including any carried over from earlier versions. Use provider defaults to clear all three saved limits.":"Output uses the provider default. The app sets no context or request duration limit.";
   $("ai-key").value="";$("clear-ai-key").checked=false;
   $("remember-key-field").hidden=!config.remember_supported;
   $("remember-ai-key").checked=config.remembered;
@@ -230,7 +278,7 @@ function renderCatalogues(){
   const query=$("model-search").value.trim().toLowerCase(), selected=$("ai-model").value.trim();
   const compare=(left,right)=>left<right?-1:left>right?1:0;
   const alphabetical=(left,right)=>compare(left.toLowerCase(),right.toLowerCase());
-  const matches=[...models].sort((a,b)=>alphabetical(a.name,b.name)||compare(a.id,b.id)).filter(row=>(row.id+" "+row.name).toLowerCase().includes(query)).slice(0,250);
+  const matches=[...models].sort((a,b)=>alphabetical(a.name,b.name)||compare(a.id,b.id)).filter(row=>(row.id+" "+row.name).toLowerCase().includes(query));
   $("catalogue-model").replaceChildren(new Option(models.length?"Choose a model":"Choose after refreshing",""),
     ...matches.map(row=>new Option(row.name+" · "+row.id,row.id)));
   if(matches.some(row=>row.id===selected))$("catalogue-model").value=selected;
@@ -242,7 +290,11 @@ function renderCatalogues(){
   }));
   const route=$("ai-route").value.trim(), row=available.find(item=>item.tag&&item.tag===route);
   if(row)$("catalogue-endpoint").value=route;
-  $("model-info").textContent=selected?metadata(models.find(item=>item.id===selected)):"";
+  const selectedModel=models.find(item=>item.id===selected);
+  $("model-count").textContent=modelsDate?matches.length+" matched · "+models.length+" available":"";
+  $("model-info").textContent=selected?
+    (matches.some(item=>item.id===selected)?"":"Selected: "+selected+" · "+
+      (selectedModel?"outside this search. ":"not in the current catalogue. "))+metadata(selectedModel):"";
   $("endpoint-info").textContent=route?(row?.shared_tag?"Several endpoint listings share this tag. Routing cannot select a unique variant; prices and parameters may differ.":metadata(row)):
     "Automatic routing lets OpenRouter choose a serving endpoint.";
 }
@@ -290,19 +342,24 @@ $("refresh-endpoints").onclick=()=>refreshCatalogue(true);
 async function settingWork(call,message){
   if(aiBusy||busy||!savedAI)return;
   aiBusy=true;aiStatus(message);
-  for(const id of ["save-ai-settings","test-ai","reset-ai"])$(id).disabled=true;
+  for(const id of ["save-ai-settings","test-ai","reset-ai","use-provider-defaults"])$(id).disabled=true;
   try{await call()}catch(error){aiStatus(error.message,true)}
-  finally{aiBusy=false;for(const id of ["save-ai-settings","test-ai","reset-ai"])$(id).disabled=false}
+  finally{aiBusy=false;for(const id of ["save-ai-settings","test-ai","reset-ai","use-provider-defaults"])$(id).disabled=false}
 }
 $("ai-form").addEventListener("submit",async e=>{
   e.preventDefault();if(!savedAI||busy)return;
   const service=$("ai-service").value, fallback=$("ai-fallback").value;
+  const limit=id=>$(id).validity.badInput?NaN:$(id).value===""?null:$(id).valueAsNumber;
+  const positive=value=>value===null||(Number.isFinite(value)&&value>0);
+  const timeout=limit("ai-timeout"), output=limit("ai-tokens"), context=limit("ai-context");
+  if(!positive(timeout)||![output,context].every(value=>value===null||(positive(value)&&Number.isSafeInteger(value)))){
+    aiStatus("Enter positive limits or leave the fields blank.",true);return;
+  }
   const settings={service,base_url:service==="custom"?$("ai-url").value.trim():"",
     model:service==="scripted"?"":$("ai-model").value.trim(),
     route:service==="openrouter"?$("ai-route").value.trim():"",
     allow_fallbacks:service==="openrouter"&&fallback!==""?fallback==="true":null,
-    timeout:Number($("ai-timeout").value),output_tokens:Number($("ai-tokens").value),
-    context_chars:Number($("ai-context").value),response_format:$("ai-format").value};
+    timeout,output_tokens:output,context_chars:context,response_format:$("ai-format").value};
   const old=savedAI.settings,key=service==="scripted"?"":$("ai-key").value;
   const keyAction=$("clear-ai-key").checked?"clear":key?"replace":"keep";
   let confirmOrigin=false,confirmRoute=false;
@@ -331,8 +388,19 @@ $("reset-ai").onclick=()=>settingWork(async()=>{
   const result=await settingsApi("reset","POST",{revision:savedAI.revision});setForm(result);await refreshActive();
   aiStatus(result.error||"Startup settings restored.",Boolean(result.error));
 },"Resetting settings…");
+$("use-provider-defaults").onclick=()=>settingWork(async()=>{
+  const result=await settingsApi("provider-defaults","POST",{revision:savedAI.revision});
+  setForm(result);await refreshActive();
+  aiStatus("All three saved inference limits cleared.");
+},"Saving provider defaults…");
 $("test-ai").onclick=()=>settingWork(async()=>{
-  const result=await settingsApi("test","POST",{revision:savedAI.revision});
+  const started=performance.now();
+  const elapsed=$("probe-elapsed");
+  elapsed.textContent="0s";
+  const timer=setInterval(()=>{elapsed.textContent=seconds(performance.now()-started)},1000);
+  let result;
+  try{result=await settingsApi("test","POST",{revision:savedAI.revision})}
+  finally{clearInterval(timer);elapsed.textContent=""}
   aiStatus(result.status==="offline"?"Offline mode needs no connection.":
     "Structured reply verified · "+result.elapsed_ms+" ms · "+(result.serving_provider||"serving provider unreported")+
     (result.total_tokens===null?"":" · "+result.total_tokens+" tokens"));

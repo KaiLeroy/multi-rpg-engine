@@ -315,3 +315,17 @@ def test_incomplete_download_and_invalid_preferences_leave_seed_available(monkey
     assert updater.main() == 0
     assert Path(selection.read_text()) == tmp_path
     assert "Invalid update-preferences.json" in (root / "update-errors.log").read_text()
+
+
+def test_clear_inference_limits_does_not_rewrite_remembered_key(fake_dpapi):
+    store = SettingsStore(settings_path())
+    limited = MODEL.model_copy(update={"output_tokens": 2400, "timeout": 20, "context_chars": 50000})
+    store.update(UpdateSettings(revision=0, settings=limited, key_action="replace", key=KEY, remember=True))
+    blob = store.vault.path.read_bytes()
+    restarted = SettingsStore(settings_path())
+    assert restarted.active().settings.output_tokens == 2400
+    assert restarted.clear_limits(1).remembered
+    assert store.vault.path.read_bytes() == blob
+    after = SettingsStore(settings_path()).active()
+    assert after.config.credential == KEY and after.settings.model == MODEL.model
+    assert (after.config.output_tokens, after.config.timeout, after.config.context_chars) == (None, None, None)
