@@ -304,7 +304,19 @@ Use **Start or resume** with a campaign name. A different name creates a separat
 
 **Offline scripted mode** is the default and requires no account or network call for play after setup. Try “Look around”, “I swear to recover the research”, or “Walk into the laboratory”. It recognizes a bounded phrase set. A failed interpretation can be rephrased.
 
-**Configured live mode** uses one server-side model. Set the following environment variables before starting the service.
+**Live play through OpenRouter.** Open **AI settings** before starting or while playing. Select **OpenRouter**, enter your API key in the masked field, and use **Refresh models** to search by name or ID. Select the model you want, then use **Refresh providers** to see its available endpoint tags. Manual model and tag entry remain available when discovery is unavailable. Availability and parameter compatibility are unverified until tested.
+
+- **Automatic routing** uses OpenRouter's provider selection for this model. Leave the route blank and leave fallback at its default to use service defaults.
+- **Strict pin** uses the exact selected endpoint tag and disables provider fallbacks by default. If multiple listings share a tag, routing cannot select a unique listing.
+- **Preference with fallbacks** tries the selected tag first and allows OpenRouter to use another compatible provider for the same model. The app never requests a model fallback. Structured-output settings require routing to endpoints that support the requested parameters.
+
+Use **Save settings** to apply changes at the next action or explicit retry. An already-running action keeps its original configuration. Select **Test saved connection** to send one small completion using the saved model, route and response format. This may use paid API credits. Saving and catalogue refresh make no inference calls. A configured status means local settings are ready. Only a successful test confirms that the selected configuration returned a valid structured reply at that moment.
+
+Keys entered in the browser live in server memory until restart. The key field is write-only and blank after saving. **Clear the key on save** removes it for the current process, including suppressing a scoped environment key until restart or reset. **Reset to startup settings** drops saved overrides and clears the browser-entered key. Non-secret settings are saved separately from campaign files at `settings/ai.json` by default. Override that path with `STARFORGED_AI_SETTINGS_FILE` if needed. Multiple tabs share the settings on a single local server. A stale form must be reloaded before saving.
+
+Select **Custom OpenAI-compatible** to enter your own HTTPS API prefix or loopback HTTP prefix and model. Changing the active live origin to a different custom origin requires confirmation. The previous origin's key is never forwarded. Existing environment-only setups still work when there is no saved override. Saved non-secret settings override startup defaults. An environment credential applies only to its explicitly configured service and origin when there is no runtime override for that scope.
+
+**Optional environment setup** uses one server-side model. Set the following environment variables before starting the service if you prefer startup configuration or want to run the separate command-line evaluation harness.
 
 | Setting | Meaning |
 | --- | --- |
@@ -317,9 +329,11 @@ Use **Start or resume** with a campaign name. A different name creates a separat
 | `STARFORGED_AI_CONTEXT_CHARS` | Maximum relevant context characters per request, default 50000 |
 | `STARFORGED_AI_RESPONSE_FORMAT` | `json_object` by default. Use `json_schema` when the provider supports the supplied schema, or `none` to omit the wire option while retaining local validation. |
 
-Configure these in the shell that launches the service. A Windows PowerShell user can set `$env:STARFORGED_AI_MODE = "live"` and the other variables the same way, then run `.\Launch.bat` from that shell. Keep tokens in local environment or secret management. They are absent from browser requests, saves, and application logging. Only HTTPS or loopback HTTP is allowed, and redirect following is disabled. The browser's “configured” label checks settings locally. It does not probe connectivity. The first action can make generation, adjudication and narration calls. Consequences and repair attempts can add calls. Provider usage and cost depend on the chosen service. Sanitized server logs record phase, latency and token totals when the provider reports them.
+Configure these in the shell that launches the service. For environment-only startup, a Windows PowerShell user can set `$env:STARFORGED_AI_MODE = "live"` and the other variables the same way, then run `.\Launch.bat` from that shell. Keep tokens in local environment or secret management. They are absent from browser requests, saves, and application logging. Only HTTPS or loopback HTTP is allowed, and redirect following is disabled. The browser’s configured label checks settings locally. Use the explicit connection test to check connectivity. The first action can make generation, adjudication and narration calls. Consequences and repair attempts can add calls. Provider usage and cost depend on the chosen service. Sanitized server logs record phase, latency and token totals when the provider reports them.
 
 The adapter requires compatible `messages`, `max_completion_tokens`, and a complete chat completion choice. Providers differ in support for schema and token fields. Compatibility was exercised over loopback HTTP with a fake provider. API authentication, real-provider quality and pricing require separate user validation. The implementation uses the standard library HTTP client and keeps the existing dependency lock. [Chat Completions request fields](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/completion_create_params.py)
+
+The local settings API accepts only trusted loopback Host values. Writes, catalogue refresh and probes require the local origin and the application request header. Settings responses use no-store. Keep the game bound to loopback and run one local server process for a settings file.
 
 ### Recovery and API
 
@@ -329,6 +343,8 @@ The adapter requires compatible `messages`, `max_completion_tokens`, and a compl
 - Each provider response is locally validated. Schema/truncation failures get one repair request, and a rejected contextual consequence gets one bounded correction attempt at the same committed roll. There is no automatic mode or model fallback. The file backup and restore procedure above includes the browser journal.
 
 ### Playtest the experiment
+
+For the first live playtest, open AI settings, choose your OpenRouter model and routing policy, and explicitly run the connection test. Continue the existing campaign or create a separate named playtest save.
 
 To run optional live probes after selecting a provider and reviewing its charges, use `uv run --no-sync python scripts/evaluate_live.py --allow-provider-calls --output logs/sf017-live.json` with an existing local `logs/` directory. The harness samples equivalent and contrasting location contexts and tries fixed unseen intents. Review contextual plausibility, functional variety, and whether the resulting objects and properties change actual choices. Complete a human oath-to-ending run, retry an interrupted action, revisit a changed place, and inspect one unexpected action with the same rubric.
 

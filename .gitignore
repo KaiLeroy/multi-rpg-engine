@@ -25,3 +25,6 @@ logs/
 
 # Supplied locally until the upstream schema notice is available.
 /data/datasworn/datasworn.schema.json
+
+# Machine-local AI preferences
+/settings/
