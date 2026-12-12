@@ -21,11 +21,11 @@ from test_quests import prepared
 
 
 class Scene:
-    def __init__(self, tmp_path, *dice, current=2, supply=3, conditions=None, vows=(), threshold_context=None):
+    def __init__(self, tmp_path, *dice, current=2, supply=3, conditions=None, vows=(), threshold_context=None, tech=False):
         self.store = CampaignStore(tmp_path / "adventure.sqlite")
         self.dice = Dice(*dice)
         state = research_fixture("campaign", "character", with_access=True, with_recovery=True,
-                                 with_adventure=True, threshold_context=threshold_context)
+                                 with_adventure=True, threshold_context=threshold_context, with_tech=tech)
         conditions = conditions or Conditions(supply=supply)
         character = state.character.model_copy(update={"conditions": conditions,
             "momentum": Momentum(current, len(conditions.impacts)), "edge": 4, "shadow": 3})

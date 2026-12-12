@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-014 — Remaining core adventure moves and durable next-roll adds](tasks/SF-014.md). After acceptance, verify and implement the selected Tech asset ability against the official card. Then transition to the persistent world and scripted free-form action/adjudication boundary, followed by live AI and a minimal playable interface.
+Current task: [SF-015 — First executable asset: Tech](tasks/SF-015.md). After acceptance, transition to persistent world representation and scripted free-form action adjudication. Follow the approved F2 constraints for stable entity IDs, progressive generation, dynamic object granularity, knowledge separation and engine authority. Then integrate live AI and the minimal playable interface.

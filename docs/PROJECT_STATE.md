@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-014 implementation pending review | Proposed next task: selected Tech asset ability.
+Date: 2026-12-12 | Phase: SF-015 implementation pending review | Proposed next task: persistent world and scripted adjudication.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -63,4 +63,8 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SQLite v7 upgrades valid v3–v6 fixture saves on their first accepted write. A saved SF-013 threshold choice resumed and preserved its original roll and byte-identical receipt, without retroactive adds or inventory. General campaign migration remains a pre-playtest gate.
 - SF-014 passed 726 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The pull request records the full CI and launcher results.
 - The fixture has bounded preparation targets, one keeper request, one uncertain item, and an explicitly unsupported conduit-inspection demand. Connections, assets, general NPC and item simulation, and specialized cost routing remain deferred.
-- Next, verify and implement the selected Tech asset ability against the official card, then transition to the persistent world and scripted action/adjudication boundary, followed by live AI and a minimal playable interface.
+- The central design chat accepted SF-014 after reviewing the specification, ordinary-roll integrations, tests and project state and independently confirming CI. PR #14 merged at `1e45fb9`. [SF-014 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48907693906)
+- SF-015 adds explicit Tech ownership and its starting ability for the fixture’s electronic console configuration. The journal records the mandatory initial +1, optional all-dice +2 replacement, preparation provenance and subsequent legal burn. Tech abilities 1 and 2 remain locked.
+- SQLite v8 upgrades valid v3–v7 fixture saves on the first accepted write. Actual v7 saves with earned and already consumed preparation resumed without retroactive Tech ownership, changed dice or changed prior receipts. General campaign migration remains a gate for playtesting.
+- SF-015 passed 752 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The pull request records the full CI and launcher results.
+- Next, transition to persistent world representation and scripted adjudication with stable entity IDs, progressive generation, dynamic object granularity, separated knowledge and engine-authoritative state. Existing scripted mechanics serve as reference and regression paths. Final scenario, provider choice and unsupported severe or cost branches remain open.
