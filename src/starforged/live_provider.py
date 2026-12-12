@@ -21,7 +21,7 @@ from .inference_limits import environment_limits, valid_limits
 from .openrouter import OPENROUTER_URL, model_parts, valid_route
 from .silent_station import generate_station
 from .turn import Investigation
-from .world import GenerateScene, GenerationContext, Text, WorldProposal, WorldRecord, WorldView
+from .world import AlphaAction, GenerateScene, GenerationContext, Text, WorldProposal, WorldRecord, WorldView
 
 
 _LOG = logging.getLogger(__name__)
@@ -329,6 +329,11 @@ class ProposalEnvelope(WorldRecord):
     clarification: Text | None = None
 
 
+class OpenProposalEnvelope(WorldRecord):
+    proposal: WorldProposal | AlphaAction | None = None
+    clarification: Text | None = None
+
+
 class Prose(WorldRecord):
     text: Text
 
@@ -361,6 +366,24 @@ class LiveAdjudicator:
         return anchor.model_copy(update={
             "entities": (*anchor.entities, *extra.entities), "incidental": (*anchor.incidental, *extra.incidental),
         })
+
+    def propose_open(self, request: AdjudicationRequest, *, feedback: str = "") -> WorldProposal | AlphaAction:
+        result = self.transport.ask("adjudicate", (
+            "Choose a supported typed proposal for the player's actual intention using the supplied official text. "
+            "Use world_observe for a safe look, world_plan for grounded local actions or testimony, travel for a "
+            "known route with no peril, world_move for supported adventure, world_quest for independent vows, "
+            "and alpha_action for supported combat, expedition, connection, recovery and advancement. "
+            "Use exact world IDs and move IDs. For progress cite a relevant committed accomplishment. "
+            "Do not invent numeric benefits, change dice or ask the player to phrase engine operations. "
+            "Only propose advancement when asked. Do not choose player options. For an outstanding contextual "
+            "setback reuse the same move ID and propose resolve_setback with an adverse grounded world plan. "
+            "Use experimental abilities only where the owned rule text and established properties support the trigger. "
+            "If ambiguous or unsupported return a clarification."
+            + (" Correct the previous proposal using the engine validation note in context." if feedback else "")
+        ), request.model_dump(mode="json") | {"validation_note": feedback}, TypeAdapter(OpenProposalEnvelope))
+        if result.proposal is None:
+            raise TurnRejected("The intention needs clarification or an open-campaign rule branch")
+        return result.proposal
 
     def propose(self, request: AdjudicationRequest) -> WorldProposal | None:
         result = self.transport.ask("adjudicate", (

@@ -83,7 +83,7 @@ class Question(WorldRecord):
     property_key: EntityId
     prompt: Text
     odds: Odds | None = None
-    table_id: CoreTable | None = None
+    table_id: EntityId | None = None
 
     @model_validator(mode="after")
     def check_oracle(self) -> "Question":
@@ -131,7 +131,7 @@ class WorldState(WorldRecord):
     questions: tuple[Question, ...] = ()
     resolved_questions: tuple[EntityId, ...] = ()
     oracle: OracleCheckpoint | None = None
-    objective: Objective
+    objective: Objective | None = None
     evidence: tuple[EntityId, ...] = ()
     attempts: tuple["Attempt", ...] = ()
 
@@ -186,7 +186,7 @@ class WorldState(WorldRecord):
             established = entities[question.target_id].value(question.property_key) is not None
             if established != (question.question_id in self.resolved_questions):
                 raise ValueError("Oracle findings must agree with canonical state")
-        if self.objective.item_id not in live or entities[self.objective.item_id].kind != "object":
+        if self.objective and (self.objective.item_id not in live or entities[self.objective.item_id].kind != "object"):
             raise ValueError("Quest objective must identify an established object")
         for values in (self.generated, self.absent, self.resolved_questions, self.evidence):
             if len(set(values)) != len(values):
@@ -219,6 +219,7 @@ class GenerateScene(WorldRecord):
     location_id: EntityId
     entities: tuple[Entity, ...] = ()
     incidental: tuple[Incidental, ...] = ()
+    destinations: tuple[Entity, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
 class WorldObserve(WorldRecord):
@@ -298,7 +299,7 @@ class WorldPlan(WorldRecord):
     kind: Literal["world_plan"] = "world_plan"
     intent: Text
     grounds: Annotated[tuple[Ground, ...], Field(min_length=1, max_length=6)]
-    steps: Annotated[tuple[Transition, ...], Field(min_length=1, max_length=3)]
+    steps: Annotated[tuple[Transition, ...], Field(min_length=1, max_length=64)]
 
 
 class Deal(WorldRecord):
@@ -340,12 +341,36 @@ class WorldQuest(WorldRecord):
     kind: Literal["world_quest"] = "world_quest"
     intent: Literal["swear", "milestone", "fulfill", "clear_entry", "forsake"]
     evidence_id: EntityId | None = None
+    vow_id: EntityId | None = Field(default=None, exclude_if=lambda value: value is None)
+    promise: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    rank: Literal["troublesome", "dangerous", "formidable", "extreme", "epic"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_entry(self) -> "WorldQuest":
-        if (self.evidence_id is not None) != (self.intent in {"milestone", "clear_entry"}):
+        if ((self.intent in {"milestone", "clear_entry"} and not self.evidence_id)
+            or (self.evidence_id and self.intent not in {"milestone", "clear_entry", "fulfill"})):
             raise ValueError("This quest action requires exactly its evidence")
+        if (self.promise is None) != (self.rank is None) or (self.promise and self.intent != "swear"):
+            raise ValueError("An open oath supplies a promise and rank together")
         return self
+
+
+class SeedScene(WorldRecord):
+    kind: Literal["seed_scene"] = "seed_scene"
+
+
+class AlphaAction(WorldRecord):
+    kind: Literal["alpha_action"] = "alpha_action"
+    move_id: EntityId
+    reason: Text
+    target_id: EntityId | None = None
+    approach: Approach | None = None
+    rank: Literal["troublesome", "dangerous", "formidable", "extreme", "epic"] | None = None
+    objective: Text | None = None
+    ability_id: EntityId | None = None
+    choice: EntityId | None = None
+    grounds: tuple[Ground, ...] = ()
+    setback: WorldPlan | None = None
 
 
 class Attempt(WorldRecord):

@@ -2,6 +2,18 @@
 
 An engine to play multiple RPGs with AI as a game master. The Starforged development skeleton serves a local health page and exercises SQLite in tests. Running it needs no API credentials.
 
+
+## Open campaign alpha
+
+Launch as usual and configure a live AI provider in **AI settings**. Enter a new save name and select **New campaign**. Review the suggested official truths, enter a character background and vows, assign the scores, and choose three paths. The provided setup is provisional where the pinned archive does not establish the full character-creation procedure. The initial save includes the Starship and a source-rolled launch situation. Use ordinary language to look around, approach a person or investigate a nearby place. **Resume** opens the same save by name. **Silent Station demo** opens the scripted regression scenario.
+
+Try a first observation, an unexpected use of an object, a route to a new location, a vow based on the emerging fiction, and a fight if it fits. Close and reopen a campaign to check that choices and dice persist. **Browse rules** shows exact source IDs and scoped coverage. **Roll and checkpoint details** includes the recorded alpha roll, source and experimental flag. An unresolved branch remains visible. A provider failure can be retried from the saved input.
+
+Open saves are under `saves/open-campaigns/` inside the configured data root. Older versions can continue their own fixture saves. They cannot open the new campaign format. The SF-022 updater includes open saves in activation backups. A stable launcher from an older ZIP still uses the older backup helper, which only covers legacy saves. Keep your regular independent data backup if you continue using that launcher.
+
+This build supports selected branches. It has no complete force, vehicle, companion or asset rules, and some weak hits, misses or required costs remain outstanding. Its open campaigns require a live provider. Automated tests use a simulated provider. See the coverage inventory and draft review for verified behavior and limits.
+
+
 ## Windows quick start
 
 1. Clone or extract the complete repository to a folder you can write to.
@@ -312,7 +324,7 @@ Automated transcripts cover distinct technical and negotiated routes. Paired sav
 
 Double-click `Launch.bat` on Windows, or use the documented locked local startup on Linux and open `http://127.0.0.1:8765/play`. The launcher still waits for the backend health check. The health screen remains at `/`.
 
-Use **Start or resume** with a campaign name. A different name creates a separate SQLite file in the user data root’s `saves/` directory. Set `STARFORGED_SAVE_DIR` to override just that directory. Return with the same name to resume. The journal, character, vows, known equipment and location are visible alongside the action box. Expand **Roll and checkpoint details** to inspect saved dice and changes. When a voluntary decision appears, select it. The session handles required consequences and oracle interpretation automatically.
+Use **Resume** with a campaign name. A different name creates a separate SQLite file in the user data root’s `saves/` directory. Set `STARFORGED_SAVE_DIR` to override just that directory. Return with the same name to resume. The journal, character, vows, known equipment and location are visible alongside the action box. Expand **Roll and checkpoint details** to inspect saved dice and changes. When a voluntary decision appears, select it. The session handles required consequences and oracle interpretation automatically.
 
 **Offline scripted mode** is the default and requires no account or network call for play after setup. Try “Look around”, “I swear to recover the research”, or “Walk into the laboratory”. It recognizes a bounded phrase set. A failed interpretation can be rephrased.
 

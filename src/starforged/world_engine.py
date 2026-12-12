@@ -88,11 +88,22 @@ def generate(world: WorldState, proposal: GenerateScene, source: str) -> WorldSt
     if proposal.location_id != world.location_id or proposal.location_id in world.generated:
         raise TurnRejected("Generate only the current, previously ungenerated scene")
     new_entities = (*proposal.entities, *(detail.entity for detail in proposal.incidental))
-    if any(entity.kind != "object" or entity.holder != world.location_id or entity.connects
+    kinds = {"object"} if world.objective else {"object", "npc", "vehicle"}
+    if any(entity.kind not in kinds or entity.holder != world.location_id or entity.connects
            or entity.entity_id in world.absent for entity in new_entities):
         raise TurnRejected("Scene generation requires local, previously undefined objects")
+    routes = ()
+    if proposal.destinations:
+        if world.objective or any(entity.kind != "location" or entity.connects or entity.hidden
+                                  for entity in proposal.destinations):
+            raise TurnRejected("Only open scenes may establish new connected locations")
+        routes = tuple(Entity(entity_id=f"{entity.entity_id}/route", kind="object",
+                              name=f"Route to {entity.name}"[:500], description=entity.name,
+                              holder=world.location_id, connects=(world.location_id, entity.entity_id),
+                              properties=(Property(key="open", value=True),))
+                       for entity in proposal.destinations)
     world = WorldState.model_validate(world.model_copy(update={
-        "entities": (*world.entities, *proposal.entities),
+        "entities": (*world.entities, *proposal.entities, *proposal.destinations, *routes),
         "incidental": (*world.incidental, *proposal.incidental),
         "generated": (*world.generated, proposal.location_id),
     }))
@@ -117,7 +128,7 @@ def property_change(world: WorldState, entity: Entity, key: str, value: bool | s
 
 
 def evidence(world: WorldState, entity_id: str) -> WorldState:
-    if entity_id not in world.objective.milestones or entity_id in world.evidence:
+    if (world.objective and entity_id not in world.objective.milestones) or entity_id in world.evidence:
         return world
     return world.model_copy(update={"evidence": (*world.evidence, entity_id)})
 

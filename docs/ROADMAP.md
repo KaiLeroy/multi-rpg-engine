@@ -1,18 +1,10 @@
 # Starforged Digital — Roadmap
 
-Implement one bounded task at a time. Each milestone is a gate, not a claim of completion.
+## Current priority
 
-## Roadmap and acceptance gates
-0. Charter and setup: scope and technical stack approved; repository created and Codex connected per user report. Bootstrap docs, local web/API, test database and baseline tests. Gate: clean checkout launches with the Windows bootstrap or documented Unix uv commands, the Linux and Windows Python 3.12–3.15 matrix passes, the local health UI works, and the test database reloads without credentials.
-1. Reference import: pin Datasworn, validate schema, index IDs, establish rule coverage matrix and official-rule reconciliation process. Gate: sample lookups and oracle table boundary tests pass.
-2. Rules kernel: implement action/progress/oracle/no-roll handling, momentum, impacts, meters, progress and relevant effects. Gate: deterministic tests for ties, caps, negative momentum, burns, matches, progress and pending decisions.
-3. Persistence and controller: character, entities, locations, facts, vows, progress, events, legal actions, pending state; atomic commits and save/load. Gate: interrupted and resumed turns preserve exact rolls and state.
-4. First move slice: adventure moves (Face Danger, Secure an Advantage, Gather Information, Check Your Gear, Compel as needed), relevant suffer/recovery/fate moves and official threshold dependencies; one selected asset; vow initiation/milestone/resolution as scenario requires. Gate: complete fixed scenario with scripted GM/mock AI, all reachable branches implemented or clearly blocked in debug mode, no invented rules.
-5. AI integration: intent classification, fiction adjudication, move/asset eligibility proposal, oracle interpretation, contextual price proposal, narration after commit. Gate: malformed responses, unsupported moves, duplicate requests and contradictions tested; no mechanical mutation from raw model text.
-6. Playable interface: free-text actions, suggested actions, pending choices, character/vow panel, readable mechanical log, save/resume, debug inspection. Gate: player completes a short research-station investigation and data-recovery scenario without manually rolling, tracking stats or inventing consequences, including revisiting an entity after restart.
-7. Regression/playtesting: long sessions, stale context, different tactics, repeated actions, AI cost/latency, save reliability. Gate: observed issues logged and corrected or explicitly accepted before adding scope.
-8. Expand coverage in playable slices: campaign creation and truths, travel/exploration, combat, connections and bonds, legacy/advancement, remaining assets, moves, clocks and oracles. Exact order can change according to playtest needs; each increment needs official-rule tests and playable integration.
-9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
+[SF-022](tasks/SF-022.md) changes the priority to open campaign play. Keep the existing deterministic rules, persistence, provider configuration and deployment foundations. Add ordinary playable paths across major rule families before completing every branch of any one family. The Silent Station remains the regression fixture.
 
-
-Current task is [SF-020 — Provider inference defaults and live playtest recovery](tasks/SF-020.md). After review, update from verified main, clear any inherited inference limits, and retry the saved Silent Station input with the selected model and route. Evaluate the actual provider behavior and play experience before expanding mechanics.
+1. Review the integrated alpha against the pinned source inventory. Record composed, experimental, native and blocked branches separately.
+2. Run an actual new-campaign playtest and resume the save. Check whether varied generated places and free-text interactions remain useful and coherent.
+3. Address the missing consequences, source ambiguities and asset dependencies that most frequently interrupt play. Judge correctness independently of AI plausibility.
+4. Expand rules-family coverage and improve setup, recovery, accessibility and performance as observed play demands.

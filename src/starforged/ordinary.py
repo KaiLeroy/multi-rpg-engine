@@ -11,7 +11,7 @@ from .world import WorldMove, eligible_tech
 
 
 def ordinary_roll(
-    state: CampaignState, base: int, dice: Callable[[int], int], *, preparation: SecureAdvantage | WorldMove | None = None,
+    state: CampaignState, base: int, dice: Callable[[int], int], *, preparation: SecureAdvantage | WorldMove | None = None, ability_add: int = 0,
 ) -> tuple[CampaignState, MomentumRoll]:
     source = state.next_roll_add
     if isinstance(preparation, WorldMove):
@@ -25,7 +25,7 @@ def ordinary_roll(
         if eligible and state.character.has_tech else None
     )
     roll = evaluate_momentum(
-        roll_action(base_value=base, adds=int(source is not None) + int(tech is not None), dice_source=dice),
+        roll_action(base_value=base, adds=int(source is not None) + int(tech is not None) + ability_add, dice_source=dice),
         state.character.momentum,
     )
     if source is not None:

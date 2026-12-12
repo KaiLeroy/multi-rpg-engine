@@ -123,6 +123,32 @@ class ReferenceRepository:
             record for record in self._index.values() if record.get("type") == "oracle_rollable"
         )
 
+    def truths(self) -> tuple[Record, ...]:
+        return tuple(self._root["truths"].values())
+
+    def percentile_table(self, table_id: str) -> tuple[Record, ...]:
+        """Require a full table with one source row per possible percentile draw."""
+        table = self.get(table_id, expected_type="oracle_rollable")
+        if table.get("dice") != "1d100" or table_id.startswith("starforged/oracles/moves/pay_the_price"):
+            raise ValueError("Expected a supported imported 1d100 table")
+        rows = tuple(row for row in table.get("rows", ()) if row.get("min") is not None)
+        next_min = 1
+        for row in rows:
+            low, high = row.get("min"), row.get("max")
+            if (type(low) is not int or type(high) is not int or low != next_min
+                or not low <= high <= 100 or not isinstance(row.get("text"), str)):
+                raise ValueError("This table requires an unsupported interpretation")
+            next_min = high + 1
+        if next_min != 101:
+            raise ValueError("The table must cover every percentile draw")
+        return rows
+
+    def percentile_row(self, table_id: str, roll: int) -> Record:
+        """Read an imported row while retaining extra columns and references."""
+        if type(roll) is not int or not 1 <= roll <= 100:
+            raise ValueError("Expected a percentile result from 1 to 100")
+        return next(row for row in self.percentile_table(table_id) if row["min"] <= roll <= row["max"])
+
     def oracle_row(self, table_id: str, roll: int) -> Record:
         table = self.get(table_id, expected_type="oracle_rollable")
         if table_id not in _CORE_ORACLE_IDS:

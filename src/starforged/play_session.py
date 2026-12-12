@@ -16,7 +16,7 @@ from .live_provider import LiveAdjudicator, ProviderError
 from .turn import (
     ChooseQuest, ChooseThreshold, ContinueCost, CostOption, ResolveWorldMove, StartAction, TurnView,
 )
-from .world import GenerateScene
+from .world import AlphaAction, GenerateScene, SeedScene
 from .world_engine import accessible, generation_context, project
 
 
@@ -142,6 +142,8 @@ def available_choices(view: TurnView | None) -> tuple[str, ...]:
     if view is None:
         return ()
     move = view.investigation
+    if view.alpha_checkpoint and view.alpha_checkpoint.choices:
+        return view.alpha_checkpoint.choices
     if view.threshold and view.threshold.stage not in {"threshold_completed", "terminal"}:
         threshold = view.threshold
         if threshold.legal_burn_choices:
@@ -195,6 +197,25 @@ def player_projection(state, view: TurnView | None) -> dict:
                  if view and view.quest else None,
         "ending": view.ending.model_dump(mode="json") if view and view.ending else None,
     }
+    if state.alpha:
+        alpha = state.alpha
+        checkpoint = view.alpha_checkpoint if view else None
+        result["alpha"] = {
+            "name": alpha.name, "background": alpha.background, "sector": alpha.sector, "situation": alpha.situation,
+            "stats": {name: getattr(state.character, name) for name in ("edge", "heart", "iron", "shadow", "wits")},
+            "truths": alpha.truths, "vehicle": alpha.vehicle.integrity, "in_control": alpha.in_control,
+            "tracks": [item.model_dump(mode="json") for item in
+                       (alpha.expedition, alpha.combat, *alpha.connections) if item],
+            "quests_xp": state.quests_legacy.experience, "discoveries_ticks": alpha.discoveries_ticks,
+            "bonds_ticks": alpha.bonds_ticks,
+            "spent_xp": alpha.spent_experience,
+            "checkpoint": checkpoint.model_dump(mode="json", exclude={"proposal": {"grounds", "setback"}})
+            if checkpoint else None,
+            "known_routes": [{"id": item.entity_id, "name": item.name} for item in world.observations
+                            if item.entity_id.endswith("/route")],
+            "oracle_draws": [item.model_dump(mode="json", include={"table_id", "roll"}) for location, draws in alpha.seeds
+                             if location == world.location_id for item in draws],
+        }
     return _observable(result, state)
 
 
@@ -239,7 +260,20 @@ class PlaySession:
         view = self.controller.view()
         rows = self.inputs.rows()
         active = next((row for row in rows if row.result_revision is None and row.rejected is None), None)
-        return {"view": player_projection(state, view), "active_input": active.input_id if active else None,
+        projection = player_projection(state, view)
+        if state.alpha and self.reference:
+            from .alpha_reference import coverage
+
+            sheet = []
+            for ownership in state.character.assets:
+                asset = self.reference.get(ownership.asset_id, expected_type="asset")
+                sheet.append({"name": asset["name"], "abilities": [
+                    {"id": ability["_id"], "text": ability["text"],
+                     "enabled": ability["_id"] in ownership.enabled_abilities,
+                     "coverage": coverage(ability["_id"])} for ability in asset["abilities"]
+                ]})
+            projection["alpha"]["asset_sheet"] = sheet
+        return {"view": projection, "active_input": active.input_id if active else None,
                 "journal": [{"input_id": row.input_id, "text": row.text, "revision": row.result_revision,
                              "narration": row.narration, "error": row.rejected}
                             for row in rows if row != active]}
@@ -349,7 +383,20 @@ class PlaySession:
         return self.inspect()
 
     def _generate(self, state, prefix: str) -> TurnView:
-        proposal = GenerateScene.model_validate(self.provider.generate(generation_context(state.world)))
+        if state.alpha:
+            if not isinstance(self.provider, LiveAdjudicator):
+                raise ProviderError("Configure live AI before exploring an open campaign.")
+            from .alpha_generation import generate_open
+
+            place = state.world.location_id
+            if place not in dict(state.alpha.seeds):
+                identity = f"{prefix}/seed/{place}"
+                self.controller.submit(StartAction(operation_id=identity, action_id=identity,
+                                                    expected_revision=state.revision, proposal=SeedScene()))
+                state = self.store.load()
+            proposal = generate_open(self.provider.transport, state, generation_context(state.world))
+        else:
+            proposal = GenerateScene.model_validate(self.provider.generate(generation_context(state.world)))
         identity = f"{prefix}/scene/{state.world.location_id}"
         return self.controller.submit(StartAction(operation_id=identity, action_id=identity,
                                                   expected_revision=state.revision, proposal=proposal))
@@ -363,7 +410,15 @@ class PlaySession:
             fields = {"operation_id": f"{prefix}/intent", "action_id": f"{prefix}/intent",
                       "expected_revision": state.revision, "player_text": record.text}
             text = record.text.strip().casefold().rstrip(".!?")
-            if pending:
+            alpha = state.alpha.latest if state.alpha else None
+            if alpha and alpha.choices:
+                choice = text.replace(" ", "_")
+                if choice not in alpha.choices:
+                    raise TurnRejected("Choose an available continuation for the recorded move")
+                proposal = AlphaAction(move_id=alpha.proposal.move_id, reason="Player selected a recorded option",
+                                       choice=choice)
+                view = self.controller.submit(StartAction(**fields, proposal=proposal))
+            elif pending:
                 fields["action_id"] = view.action_id
                 if text == "resume" and not available_choices(view):
                     return self._automatic(prefix, state, view)
@@ -383,27 +438,56 @@ class PlaySession:
                     continuation = self._choices._continue(view, text.replace("_", " "), fields)
                 view = self.controller.submit(continuation)
             else:
-                if state.world.location_id not in state.world.generated:
+                if state.alpha and not isinstance(self.provider, LiveAdjudicator):
+                    raise ProviderError("Configure live AI before playing an open campaign.")
+                if state.world.location_id not in state.world.generated and not (alpha and alpha.unresolved):
                     view = self._generate(state, prefix)
                     state = self.store.load()
                     fields["expected_revision"] = state.revision
-                proposal = self.provider.propose(AdjudicationRequest(
+                request = AdjudicationRequest(
                     text=record.text, revision=state.revision, player_world=project(state.world),
-                    private_context=self._context(state) if isinstance(self.provider, LiveAdjudicator) else None,
-                ))
-                if proposal is None or isinstance(proposal, GenerateScene):
-                    raise TurnRejected("This intention needs clarification or a supported approach")
-                view = self.controller.submit(StartAction(**fields, proposal=proposal))
+                    private_context=self._open_context(state, record.text) if state.alpha else
+                    self._context(state) if isinstance(self.provider, LiveAdjudicator) else None,
+                )
+                if state.alpha:
+                    feedback = ""
+                    for attempt in range(2):
+                        proposal = self.provider.propose_open(request, feedback=feedback)
+                        try:
+                            view = self.controller.submit(StartAction(**fields, proposal=proposal))
+                            break
+                        except (TurnRejected, ValidationError) as exc:
+                            feedback = str(exc) if isinstance(exc, TurnRejected) else "The proposal broke a state invariant."
+                            if attempt:
+                                raise ProviderError(f"Open action could not be validated. {feedback}") from None
+                else:
+                    proposal = self.provider.propose(request)
+                    if proposal is None or isinstance(proposal, GenerateScene):
+                        raise TurnRejected("This intention needs clarification or a supported approach")
+                    view = self.controller.submit(StartAction(**fields, proposal=proposal))
         else:
             view = self.controller.view()
         return self._automatic(prefix, self.store.load(), view)
+
+    def _open_context(self, state, text):
+        from .alpha_reference import relevant
+
+        context = self._context(state)
+        context.update({"verified_moves": relevant(self.reference, text, state),
+                        "open_campaign": player_projection(state, self.controller.view())["alpha"],
+                        "vows": [vow.model_dump(mode="json") for vow in state.vows],
+                        "accomplishment_ids": state.world.evidence,
+                        "accessible_routes": [{"id": item.entity_id, "destinations": item.connects}
+                                              for item in state.world.entities
+                                              if item.connects and accessible(state.world, item) and not item.hidden]})
+        return context
 
     def _automatic(self, prefix: str, state, view: TurnView) -> TurnView:
         for _ in range(12):
             fields = {"operation_id": f"{prefix}/auto/{state.revision}", "action_id": view.action_id,
                       "expected_revision": state.revision}
             move = view.investigation
-            if available_choices(view):
+            if available_choices(view) or (state.alpha and state.alpha.latest and state.alpha.latest.unresolved):
                 return view
             if view.stage in {"oracle_question", "oracle_drawn"}:
                 view = self.controller.submit(self._choices._continue(view, "continue", fields))

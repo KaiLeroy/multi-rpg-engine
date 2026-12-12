@@ -116,12 +116,15 @@ def play_configuration() -> dict:
     }
 
 
-def _campaign_store(campaign: str) -> CampaignStore:
+def _campaign_store(campaign: str, *, new_alpha: bool = False) -> CampaignStore:
     if not fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", campaign):
         raise HTTPException(422, "Use a campaign name with lowercase letters, numbers and hyphens.")
     root = saves_path()
-    store = CampaignStore(root / f"{campaign}.sqlite3")
-    if store.path.parent != root:
+    alpha_root = root / "open-campaigns"
+    open_path = alpha_root / f"{campaign}.sqlite3"
+    parent = alpha_root if new_alpha or open_path.exists() else root
+    store = CampaignStore(parent / f"{campaign}.sqlite3")
+    if store.path.parent != parent:
         raise HTTPException(422, "The campaign file is outside the save directory.")
     return store
 
@@ -168,6 +171,56 @@ def _same_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and origin != str(request.base_url).rstrip("/"):
         raise HTTPException(403, "Open the game on this local server to submit actions.")
+
+
+def _alpha_reference():
+    return _scripted_reference(Path(environ.get("STARFORGED_DATASWORN", "data/datasworn")).resolve())
+
+
+@app.get("/api/alpha/setup")
+def alpha_setup_options(request: Request):
+    _local_settings_request(request)
+    from .alpha_setup import setup_options
+    return _play_call(lambda: setup_options(_alpha_reference()))
+
+
+@app.get("/api/alpha/rules")
+def alpha_rules(request: Request, query: str = ""):
+    _local_settings_request(request)
+    from .alpha_reference import catalogue
+    return _play_call(lambda: catalogue(_alpha_reference(), query[:160]))
+
+
+@app.post("/api/alpha/{campaign}")
+async def create_alpha(campaign: str, request: Request):
+    _local_settings_request(request, write=True)
+    from .alpha_setup import CampaignSetup, new_campaign
+
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 32768:
+            raise HTTPException(413, "Campaign setup is too large")
+        raw.extend(chunk)
+    try:
+        setup = CampaignSetup.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, "Check the campaign setup fields and try again") from None
+
+    def create():
+        store = _campaign_store(campaign, new_alpha=True)
+        if _campaign_store(campaign).path.exists() or store.path.exists():
+            raise OperationConflict("A save with that name already exists. Resume it or choose a new name.")
+        state = new_campaign(campaign, setup, _alpha_reference())
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            store.initialize(state)
+        except ValueError as exc:
+            if store.path.exists():
+                raise OperationConflict("A save with that name already exists.") from exc
+            raise
+        return _play_session(campaign, use_provider=False).inspect()
+
+    return await run_in_threadpool(_play_call, create)
 
 
 @app.get("/api/play/{campaign}")
@@ -227,7 +280,7 @@ def _local_settings_request(request: Request, *, write: bool = False) -> None:
 @app.middleware("http")
 async def _settings_cache_control(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/ai/") or request.url.path == "/api/play/config":
+    if request.url.path.startswith(("/api/ai/", "/api/alpha/")) or request.url.path == "/api/play/config":
         response.headers["Cache-Control"] = "no-store"
     return response
 

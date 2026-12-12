@@ -14,7 +14,7 @@ from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
 from .rules.oracle import resolve_yes_no, roll_core_oracle, roll_percentile
 from .world import (
-    AskWorld, GenerateScene, Interact, OracleCheckpoint, Travel, WorldMove, WorldObserve,
+    AlphaAction, SeedScene, AskWorld, GenerateScene, Interact, OracleCheckpoint, Travel, WorldMove, WorldObserve,
     WorldPlan, WorldQuest, WorldResolution,
 )
 from .world_engine import (
@@ -189,9 +189,34 @@ class GameplayController:
         if state.pending is not None or state.quest_pending is not None or state.threshold_pending is not None:
             raise TurnRejected("Resolve the pending action before starting another")
         proposal = operation.proposal
+        if state.alpha and state.alpha.latest and (state.alpha.latest.choices or state.alpha.latest.unresolved):
+            if not isinstance(proposal, AlphaAction):
+                raise TurnRejected("The open-campaign move still has an outstanding choice or consequence")
+        if isinstance(proposal, AlphaAction):
+            from .alpha_rules import resolve_alpha
+
+            return _world_view(resolve_alpha(state, operation.action_id, proposal, self), operation.action_id)
+        if isinstance(proposal, SeedScene):
+            if state.alpha is None or self._reference is None:
+                raise TurnRejected("Only an open campaign uses source-linked scene seeds")
+            from .alpha_setup import draw_scene
+
+            location = state.world.get(state.world.location_id)
+            if location.entity_id in dict(state.alpha.seeds):
+                raise TurnRejected("This scene already has committed oracle results")
+            draws = draw_scene(self._reference, location.value("region_kind"), self._dice_source)
+            alpha = state.alpha.model_copy(update={"seeds": (*state.alpha.seeds, (location.entity_id, draws))})
+            return _world_view(state.model_copy(update={"alpha": alpha}), operation.action_id)
         if state.world:
             if state.world.oracle:
                 raise TurnRejected("Resolve the outstanding oracle before starting another action")
+            if state.alpha and isinstance(proposal, AskWorld) and proposal.question and proposal.question.table_id:
+                if self._reference is None:
+                    raise TurnRejected("Load the pinned rules before selecting an oracle table")
+                try:
+                    self._reference.percentile_table(proposal.question.table_id)
+                except (KeyError, TypeError, ValueError):
+                    raise TurnRejected("The proposed oracle needs an unsupported official table procedure") from None
             if isinstance(proposal, WorldQuest):
                 return _quest_view(*start_world_quest(state, operation.action_id, proposal, self._dice_source))
             if isinstance(proposal, WorldMove):
@@ -304,6 +329,7 @@ def _view(
         ),
         adventure_site=state.adventure_site, next_roll_add=state.next_roll_add,
         assets=state.character.assets, world=project(state.world) if state.world else None,
+        alpha_checkpoint=state.alpha.latest if state.alpha else None,
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
@@ -886,11 +912,17 @@ def _start_world_interaction(state: CampaignState, operation: StartAction) -> tu
         case GenerateScene():
             world = generate(world, proposal, action_id)
         case Travel():
+            first_visit = proposal.destination_id not in world.generated
             world = travel(world, proposal, action_id)
+            if state.alpha and first_visit:
+                world = evidence(world, action_id)
         case Interact():
             world = interact(world, proposal, action_id)
         case WorldPlan():
+            before = world
             world = apply_plan(world, proposal, action_id)
+            if state.alpha and (world.entities != before.entities or world.testimony != before.testimony):
+                world = evidence(world, action_id)
         case AskWorld():
             if proposal.question is not None:
                 candidate = proposal.question
@@ -940,8 +972,16 @@ def _continue_oracle(
         else:
             if engine._reference is None:
                 raise TurnRejected("Load the pinned data before drawing this core table")
-            result = roll_core_oracle(engine._reference, question.table_id, dice_source=engine._dice_source)
-            roll, answer = result.roll, result.row["text"]
+            if state.alpha:
+                try:
+                    rows = engine._reference.percentile_table(question.table_id)
+                    roll = roll_percentile(dice_source=engine._dice_source)
+                    answer = next(row["text"] for row in rows if row["min"] <= roll.value <= row["max"])
+                except (KeyError, TypeError, ValueError):
+                    raise TurnRejected("This draw requires an unsupported oracle table or result") from None
+            else:
+                result = roll_core_oracle(engine._reference, question.table_id, dice_source=engine._dice_source)
+                roll, answer = result.roll, result.row["text"]
         world = world.model_copy(update={"oracle": oracle.model_copy(update={"roll": roll, "answer": answer})})
     else:
         if oracle.roll is None:

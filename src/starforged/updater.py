@@ -275,9 +275,12 @@ class Versions:
             backup.mkdir(mode=0o700)
             from .campaign_store import CampaignStore
             from .user_data import settings_path
-            for source in saves_path().glob("*.sqlite3"):
+            saves = saves_path()
+            for source in (*saves.glob("*.sqlite3"), *(saves / "open-campaigns").glob("*.sqlite3")):
                 try:
-                    CampaignStore(source).backup(backup / source.name)
+                    destination = backup / source.relative_to(saves)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    CampaignStore(source).backup(destination)
                 except (ValueError, OSError, sqlite3.Error):
                     raise UpdateError("A campaign could not be backed up. Previous code remains active.") from None
             settings = settings_path()
