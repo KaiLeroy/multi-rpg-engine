@@ -14,6 +14,7 @@ import sys
 from tempfile import TemporaryDirectory, mkdtemp
 from time import monotonic
 import unicodedata
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -75,6 +76,13 @@ def _fetch(url: str, *, limit: int, sha: str | None = None) -> bytes:
     request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "Starforged-Updater"})
     try:
         with build_opener(_ArchiveRedirect(sha)).open(request, timeout=8) as response:
+            expected = response.headers.get("Content-Length")
+            if expected is not None:
+                if not expected.isascii() or not expected.isdecimal() or len(expected) > 12:
+                    raise UpdateError("GitHub returned invalid download metadata.")
+                expected = int(expected)
+                if expected > limit:
+                    raise UpdateError("GitHub response exceeded its size limit.")
             data = bytearray()
             deadline = monotonic() + (60 if sha else 10)
             while len(data) <= limit:
@@ -82,6 +90,8 @@ def _fetch(url: str, *, limit: int, sha: str | None = None) -> bytes:
                     raise TimeoutError
                 chunk = response.read1(min(65536, limit + 1 - len(data)))
                 if not chunk:
+                    if expected is not None and len(data) != expected:
+                        raise UpdateError("GitHub returned an incomplete download. Existing code was retained.")
                     return bytes(data)
                 data.extend(chunk)
             raise UpdateError("GitHub response exceeded its size limit.")
@@ -89,7 +99,7 @@ def _fetch(url: str, *, limit: int, sha: str | None = None) -> bytes:
         code = exc.code
         exc.close()
         raise UpdateError(f"GitHub update request failed ({code}). Existing code was retained.") from None
-    except (OSError, TimeoutError):
+    except (OSError, HTTPException):
         raise UpdateError("GitHub is unavailable or the update timed out. Existing code was retained.") from None
 
 
@@ -349,6 +359,16 @@ def _import_dialog(source: Path | None = None) -> None:
         print(outcome)
 
 
+def _report_failure(root: Path, issue: Exception, fallback: str) -> None:
+    message = str(issue) if isinstance(issue, UpdateError) else fallback
+    print(message)
+    try:
+        with (root / "update-errors.log").open("a", encoding="utf-8") as log:
+            log.write(message + "\n")
+    except OSError:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path.cwd())
@@ -365,7 +385,13 @@ def main() -> int:
                 for outcome in import_legacy(args.import_from):
                     print(outcome)
                 return 0
-            prefs = _preferences(path)
+            try:
+                prefs = _preferences(path)
+            except UpdateError as exc:
+                if args.menu:
+                    raise
+                _report_failure(root, exc, "Update preferences could not be read.")
+                prefs = {"check": False, "auto": False, "skip": None}
             if args.menu:
                 active = versions.state()["active"]
                 print(f"Installed version: {active['sha'] if active else 'unknown (initial ZIP)'}")
@@ -395,15 +421,17 @@ def main() -> int:
                 # the existing files available to the explicit import command.
                 from hashlib import sha256
                 legacy_mark = root / f"import-offered-{sha256(str(args.source.resolve()).encode()).hexdigest()}.json"
-                if not legacy_mark.exists() and has_legacy_data(args.source):
-                    if input("Import data from this older ZIP folder without replacing existing saves? [y/N] ").strip().lower() == "y":
-                        _import_dialog(args.source)
-                    _write(legacy_mark, True)
+                try:
+                    if not legacy_mark.exists() and has_legacy_data(args.source):
+                        if input("Import data from this older ZIP folder without replacing existing saves? [y/N] ").strip().lower() == "y":
+                            _import_dialog(args.source)
+                        _write(legacy_mark, True)
+                except (ValueError, OSError, EOFError) as exc:
+                    _report_failure(root, exc, "The import could not be completed. Existing data was retained.")
                 try:
                     _offer_update(versions, prefs, path)
                 except (ValueError, OSError, EOFError) as exc:
-                    print(str(exc) if isinstance(exc, UpdateError) else
-                          "The update could not be completed. Existing code was retained.")
+                    _report_failure(root, exc, "The update could not be completed. Existing code was retained.")
             if args.selection:
                 active = versions.state()["active"]
                 # PowerShell consumes this path, separately from user-facing output.

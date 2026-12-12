@@ -24,6 +24,7 @@ from .rules.reference import ReferenceRepository
 from .silent_station import silent_station
 from .world_engine import project
 
+
 @asynccontextmanager
 async def _local_lifespan(app):
     with data_lock(data_root()):

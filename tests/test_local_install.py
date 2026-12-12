@@ -15,7 +15,9 @@ from starforged.ai_settings import AISettings, SettingsStore, UpdateSettings
 from starforged.campaign_store import CampaignStore
 from starforged.controller import GameplayController
 from starforged.legacy_import import import_legacy
+from starforged.turn import DrawWorldOracle, StartAction
 from starforged.user_data import data_lock, data_root, saves_path, settings_path
+from starforged.world import AskWorld, Question
 from test_endure import Dice
 from test_play import FakeResponder, fake_server
 
@@ -99,7 +101,7 @@ def test_native_windows_current_user_credential():
 def pending_campaign(monkeypatch, tmp_path):
     source = tmp_path / "old-zip"
     old_save = source / "saves/legacy.sqlite3"
-    dice = Dice(1, 2, 9)
+    dice = Dice(1, 2, 9, 10, 1)
     monkeypatch.setattr(web, "GameplayController", lambda store, **kwargs:
                         GameplayController(store, dice_source=dice, **kwargs))
     with fake_server(FakeResponder()) as url:
@@ -115,6 +117,20 @@ def pending_campaign(monkeypatch, tmp_path):
             rolled = client.post("/api/play/legacy/input", json={
                 "input_id": "original-roll", "expected_revision": 0, "text": "Reconfigure the berth console"})
             assert rolled.status_code == 200 and rolled.json()["view"]["stage"] == "awaiting_tech"
+            assert client.post("/api/play/oracle/start", json={}).status_code == 200
+            looked = client.post("/api/play/oracle/input", json={
+                "input_id": "look", "expected_revision": 0, "text": "Look"})
+            assert looked.status_code == 200
+            oracle = CampaignStore(old_save.with_name("oracle.sqlite3"))
+            controller = GameplayController(oracle, dice_source=dice, reference=web._scripted_reference(Path("data/datasworn").resolve()))
+            question = Question(question_id="trace", target_id="dock", property_key="detail_trace",
+                                prompt="What mark remains?", table_id="starforged/oracles/core/descriptor")
+            chosen = controller.submit(StartAction(operation_id="oracle", action_id="oracle",
+                expected_revision=looked.json()["view"]["revision"],
+                proposal=AskWorld(question_id="trace", question=question, reason="A visible detail is undefined.")))
+            drawn = controller.submit(DrawWorldOracle(operation_id="draw", action_id="oracle",
+                                                     expected_revision=chosen.revision))
+            assert drawn.world.oracle.roll.value == 1
         monkeypatch.delenv("STARFORGED_SAVE_DIR")
         monkeypatch.delenv("STARFORGED_AI_SETTINGS_FILE")
     return source, CampaignStore(old_save)
@@ -155,12 +171,17 @@ def test_two_updates_preserve_pending_state_and_allow_code_rollback(pending_camp
     assert versions.install(FIRST, verify_candidate=preflight) == first and calls == [FIRST]
     source.rename(tmp_path / "old-folder-moved")
     original_path = saves_path() / original.path.name
+    oracle_path = saves_path() / "oracle.sqlite3"
+    oracle_history = CampaignStore(oracle_path).history()
     before = CampaignStore(original_path).history()
     second = versions.install(SECOND, verify_candidate=preflight)
     assert first.is_dir() and second.is_dir()
     saved = CampaignStore(second.parent / "before-activation" / original_path.name)
     assert saved.history() == before == CampaignStore(original_path).history()
     assert saved.last_view().stage == "awaiting_tech"
+    copied_oracle = CampaignStore(second.parent / "before-activation" / oracle_path.name)
+    assert copied_oracle.history() == oracle_history
+    assert copied_oracle.last_view().world.oracle.roll.value == 1
     assert SettingsStore(settings_path()).active().settings.model == "fake/game-master"
     versions.rollback()
     assert versions.verify(versions.state()["active"]) == first
@@ -272,3 +293,25 @@ def test_update_opt_out_offline_and_active_process_lock(monkeypatch, tmp_path):
     with data_lock(data_root()):
         assert updater.main() == 1
     assert updater.main() == 0
+
+
+def test_incomplete_download_and_invalid_preferences_leave_seed_available(monkeypatch, tmp_path):
+    class Partial(BytesIO):
+        headers = {"Content-Length": "20"}
+
+    class Opener:
+        def open(self, *args, **kwargs):
+            return Partial(b"short")
+
+    monkeypatch.setattr(updater, "build_opener", lambda *_: Opener())
+    with pytest.raises(updater.UpdateError, match="incomplete"):
+        updater.candidate()
+    root = data_root()
+    root.mkdir()
+    (root / "update-preferences.json").write_text("{broken")
+    monkeypatch.delenv("UV_OFFLINE", raising=False)
+    selection = tmp_path / "selection"
+    monkeypatch.setattr("sys.argv", ["updater", "--source", str(tmp_path), "--selection", str(selection)])
+    assert updater.main() == 0
+    assert Path(selection.read_text()) == tmp_path
+    assert "Invalid update-preferences.json" in (root / "update-errors.log").read_text()

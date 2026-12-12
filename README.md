@@ -47,7 +47,7 @@ Keep this milestone’s **Launch.bat** and **Update.bat** as the stable entry po
 
 The updater trusts the official GitHub repository, its main-branch maintainers and HTTPS transport. It checks the exact main commit against that commit’s successful **Tests** workflow on main, then downloads the commit-pinned archive from GitHub. The archive has no independent release signature. The candidate gets its own code folder and locked environment. It must pass an isolated launcher health check before activation. The previous code stays in place and activation keeps a local copy of compatible saves and non-secret settings under the candidate’s `before-activation/` directory. The encrypted key stays in the per-user data root, outside those copies.
 
-For recovery, close the app and select **Roll back code** in **Update.bat**. This switches the code pointer and keeps the current campaigns. If the older code cannot read a newer save format, use a separate restore copy of a compatible backup. Keep the live campaign file and its newer progress intact. Failed updates keep the prior code active. Launcher logs are under `%LOCALAPPDATA%\Starforged\logs`, and candidate check logs are in the version directory.
+For recovery, close the app and select **Roll back code** in **Update.bat**. This switches the code pointer and keeps the current campaigns. If the older code cannot read a newer save format, use a separate restore copy of a compatible backup. Keep the live campaign file and its newer progress intact. Failed updates keep the prior code active. Launcher logs are under `%LOCALAPPDATA%\Starforged\logs`, and candidate check logs are in the version directory. Update errors are recorded in `update-errors.log` in the user data root.
 
 ## Stack and boundaries
 
