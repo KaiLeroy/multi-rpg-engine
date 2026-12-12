@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import logging
 from os import environ
+from re import fullmatch
 from time import monotonic
 from typing import Literal
 from urllib.error import HTTPError, URLError
@@ -14,6 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .adjudication import AdjudicationRequest, ContextualOutcome
 from .controller import TurnRejected
+from .openrouter import OPENROUTER_URL, model_parts, valid_route
 from .silent_station import generate_station
 from .turn import Investigation
 from .world import GenerateScene, GenerationContext, Text, WorldProposal, WorldRecord, WorldView
@@ -36,6 +38,9 @@ class ProviderConfig:
     output_tokens: int = 2400
     context_chars: int = 50000
     response_format: Literal["json_object", "json_schema", "none"] = "json_object"
+    service: Literal["custom", "openrouter"] = "custom"
+    route: str = ""
+    allow_fallbacks: bool | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -48,6 +53,13 @@ class ProviderConfig:
             or parsed.scheme not in {"https", "http"}
             or (parsed.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"})):
             raise ProviderError("Configure an HTTPS provider or a loopback HTTP endpoint")
+        if self.service == "openrouter" and (
+            self.base_url.rstrip("/") != OPENROUTER_URL or model_parts(self.model) is None
+            or (self.route and not valid_route(self.route))
+        ):
+            raise ProviderError("OpenRouter requires its fixed endpoint, a model ID and a valid routing tag")
+        if self.service == "custom" and (self.route or self.allow_fallbacks is not None):
+            raise ProviderError("Inference routing is only available for OpenRouter")
         if (not self.model or len(self.model) > 120 or self.credential.strip() != self.credential
             or "\r" in self.credential or "\n" in self.credential
             or not 1 <= self.timeout <= 90 or not 128 <= self.output_tokens <= 8000
@@ -66,11 +78,28 @@ class ProviderConfig:
                 output_tokens=int(environ.get("STARFORGED_AI_OUTPUT_TOKENS", "2400")),
                 context_chars=int(environ.get("STARFORGED_AI_CONTEXT_CHARS", "50000")),
                 response_format=environ.get("STARFORGED_AI_RESPONSE_FORMAT", "json_object"),
+                service="openrouter" if environ.get("STARFORGED_AI_BASE_URL", "").rstrip("/") == OPENROUTER_URL
+                else "custom",
             )
         except ProviderError:
             raise
         except ValueError as exc:
             raise ProviderError("Provider limits must be numeric") from exc
+
+    def routing(self) -> dict:
+        if self.service != "openrouter":
+            return {}
+        route = {}
+        if self.route:
+            route["order"] = [self.route]
+            route["allow_fallbacks"] = self.allow_fallbacks is True
+            if not route["allow_fallbacks"]:
+                route["only"] = [self.route]
+        elif self.allow_fallbacks is not None:
+            route["allow_fallbacks"] = self.allow_fallbacks
+        if self.response_format != "none":
+            route["require_parameters"] = True
+        return route
 
     @property
     def label(self) -> str:
@@ -82,12 +111,24 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _contains_credential(value, credential: str) -> bool:
+    if isinstance(value, str):
+        return credential in value
+    if isinstance(value, dict):
+        return any(_contains_credential(key, credential) or _contains_credential(item, credential)
+                   for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_credential(item, credential) for item in value)
+    return False
+
+
 class ChatTransport:
     def __init__(self, config: ProviderConfig):
         self.config = config
         self._opener = build_opener(_NoRedirect())
+        self.diagnostics = {}
 
-    def ask(self, phase: str, instructions: str, context: dict, adapter: TypeAdapter):
+    def ask(self, phase: str, instructions: str, context: dict, adapter: TypeAdapter, *, attempts: int = 2):
         schema = adapter.json_schema()
         payload = json.dumps(context, ensure_ascii=False)
         if len(payload) > self.config.context_chars:
@@ -99,12 +140,15 @@ class ChatTransport:
             "Keep unobserved facts out of player-facing prose and use typed proposals. " + instructions
             + "\nSchema: " + json.dumps(schema, separators=(",", ":"))
         )
-        for attempt in range(2):
+        for attempt in range(attempts):
             messages = [{"role": "system", "content": system}, {"role": "user", "content": payload}]
             if attempt:
                 messages.append({"role": "user", "content": "Repair the prior invalid JSON. Return exactly one complete schema-valid object."})
             body = {"model": self.config.model, "messages": messages,
                     "max_completion_tokens": self.config.output_tokens}
+            routing = self.config.routing()
+            if routing:
+                body["provider"] = routing
             if self.config.response_format == "json_object":
                 body["response_format"] = {"type": "json_object"}
             elif self.config.response_format == "json_schema":
@@ -113,9 +157,16 @@ class ChatTransport:
                 }}
             try:
                 message = self._send(phase, body)
-                return adapter.validate_json(message)
+                result = adapter.validate_json(message)
+                if self.config.credential and _contains_credential(
+                    adapter.dump_python(result, mode="json"), self.config.credential,
+                ):
+                    raise ProviderError("The provider returned credential text; the response was discarded")
+                return result
             except (ValidationError, _MalformedResponse):
                 _LOG.info("provider invalid response phase=%s attempt=%s reason=schema_or_truncation", phase, attempt + 1)
+        if attempts == 1:
+            raise ProviderError("The provider did not return a complete supported probe response")
         raise ProviderError("The provider did not return a complete supported response after one repair request")
 
     def _send(self, phase: str, body: dict) -> str:
@@ -142,6 +193,7 @@ class ChatTransport:
             exc.close()
             label = ("Provider authentication failed" if status in {401, 403}
                      else "Provider rate limit reached" if status == 429
+                     else "Provider rejected the requested model, route or parameters" if status in {400, 404, 422}
                      else "Provider returned an HTTP error")
             _LOG.info("provider HTTP error phase=%s status=%s", phase, status)
             raise ProviderError(f"{label} ({status})") from None
@@ -162,10 +214,25 @@ class ChatTransport:
             raise
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise _MalformedResponse from None
+        if self.config.credential and self.config.credential in message["content"]:
+            raise ProviderError("The provider returned credential text; the response was discarded")
         usage = envelope.get("usage")
         tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
-        _LOG.info("provider phase=%s elapsed_ms=%d total_tokens=%s", phase,
-                  int((monotonic() - started) * 1000), tokens if type(tokens) is int else "unreported")
+        def safe(value):
+            if isinstance(value, str) and fullmatch(r"[A-Za-z0-9 _.:/+()-]{1,160}", value) and (
+                not self.config.credential or self.config.credential not in value
+            ):
+                return value
+            return None
+
+        self.diagnostics = {
+            "service": self.config.service, "selected_model": safe(self.config.model),
+            "selected_route": safe(self.config.route), "allow_fallbacks": self.config.routing().get("allow_fallbacks"),
+            "response_model": safe(envelope.get("model")), "serving_provider": safe(envelope.get("provider")),
+            "elapsed_ms": int((monotonic() - started) * 1000),
+            "total_tokens": tokens if type(tokens) is int and tokens >= 0 else None,
+        }
+        _LOG.info("provider phase=%s diagnostics=%s", phase, self.diagnostics)
         return message["content"]
 
 

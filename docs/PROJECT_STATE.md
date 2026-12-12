@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-017 implementation pending review | Next gate: user-configured live playtest.
+Date: 2026-12-12 | Phase: SF-018 implementation pending review | Next gate: user-configured OpenRouter playtest.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -82,3 +82,8 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - Valid v3–v9 saves open additively on schema v10. An actual SF-016 pending Tech choice resumed with no new dice and unchanged previous receipts. Backup and restore preserved browser history and the next decision. No dependency upgrades.
 - Headless Chromium exercised startup, form input, rendered journal and resume after reload. Two complete browser API routes used the production transport against a local fake service. Real-provider acceptance remains open. The next step is a user-configured playthrough with repeated context and interaction probes. Defer more mechanics until observed blockers warrant them.
 - SF-017 passed 780 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The draft PR records the Windows and Linux CI, installer and source-cache results.
+
+- SF-017 was accepted for experimental playtesting and merged in PR #17 at `d7d486e`. Its local fake-provider tests and browser smoke are verified. Real-model quality remains open. [SF-017 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48946861534)
+- SF-018 adds in-app service, model, endpoint and routing controls. It stores non-secret settings outside campaigns, scopes memory-only keys to the configured service and origin, and provides an explicit small connection probe. The existing campaign schema, locked dependencies and mechanical authority carry forward.
+- Mocked checks cover catalogue requests and variants, routing payloads, credential scoping, pending Tech and oracle continuation, and configuration changes during inference. Chromium verified in-campaign settings, delayed catalogue response handling, save reload and a preserved campaign journal. Real OpenRouter connectivity and semantic playtesting remain pending.
+- SF-018 passed 798 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 using locked non-editable uv installations and offline pytest. The review PR records the full Linux and Windows matrix, launcher and source-cache results.

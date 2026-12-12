@@ -27,11 +27,18 @@ textarea{width:100%;display:block;resize:vertical;min-height:88px;margin:6px 0 1
 #meters{display:grid;grid-template-columns:1fr 1fr;gap:7px;font-variant-numeric:tabular-nums}
 small,.muted,summary{color:var(--muted)}summary{cursor:pointer}pre{overflow:auto;max-height:25vh;font-size:.8rem}
 ul{padding-left:18px;margin:5px 0}li{margin:4px 0}aside p{font-size:.9rem}.place{font-weight:650;color:var(--accent)}
+.head-actions{display:grid;gap:8px;justify-items:end}dialog{background:var(--surface);border:1px solid var(--line);border-radius:12px;color:var(--ink);width:min(690px,calc(100% - 24px));max-height:88vh;padding:22px}
+dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:14px 0}.settings-grid label{display:grid;gap:3px;font-size:.9rem}
+.settings-grid .wide{grid-column:1/-1}select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;font:inherit;padding:8px;min-width:0}
+.settings-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}#settings-status{margin-top:10px;min-height:1.55em}
+#model-info,#endpoint-info,#catalogue-status{overflow-wrap:anywhere}dialog [hidden]{display:none!important}
+@media(max-width:540px){.settings-grid{grid-template-columns:1fr}.head-actions{justify-items:start}}
 @media(max-width:830px){#play{grid-template-columns:1fr}header{display:block}#provider{margin-top:12px}#journal{max-height:38vh}}
 </style>
 </head>
 <body><main>
-<header><div><p>Starforged</p><h1>The Silent Station</h1></div><p id="provider">Checking mode…</p></header>
+<header><div><p>Starforged</p><h1>The Silent Station</h1></div><div class="head-actions"><p id="provider">Checking mode…</p><button id="open-ai-settings" type="button">AI settings</button></div></header>
 <form id="open-form"><label for="campaign">Campaign</label><input id="campaign" required pattern="[a-z0-9][a-z0-9-]{0,47}" maxlength="48" value="silent-station" aria-describedby="campaign-help"><button class="primary">Start or resume</button><small id="campaign-help">A new name creates a separate save.</small></form>
 <p id="status" role="status" aria-live="polite"></p>
 <div id="play" hidden>
@@ -55,6 +62,41 @@ ul{padding-left:18px;margin:5px 0}li{margin:4px 0}aside p{font-size:.9rem}.place
 <details><summary>Roll and checkpoint details</summary><pre id="debug"></pre></details>
 </aside>
 </div></main>
+<dialog id="ai-dialog" aria-labelledby="ai-heading">
+<div class="settings-head"><div><h2 id="ai-heading">AI settings</h2><small id="ai-active"></small></div><button type="button" id="close-ai-settings">Close</button></div>
+<p class="muted">Saved changes apply to the next action or retry. Progress and pending decisions stay in the campaign.</p>
+<form id="ai-form" autocomplete="off">
+<div class="settings-grid">
+<label>Connection service<select id="ai-service"><option value="scripted">Offline scripted</option><option value="openrouter">OpenRouter</option><option value="custom">Custom OpenAI-compatible</option></select></label>
+<label id="custom-url-field">API base URL<input id="ai-url" maxlength="512" placeholder="https://service.example/v1"></label>
+<label id="model-field">Model ID<input id="ai-model" maxlength="120" placeholder="author/model"></label>
+<div id="openrouter-catalogue" class="wide">
+<div class="settings-buttons"><button type="button" id="refresh-models">Refresh models</button><button type="button" id="refresh-endpoints">Refresh providers</button></div>
+<div class="settings-grid">
+<label>Search models<input id="model-search" type="search" placeholder="Filter by name or ID"></label>
+<label>Catalogue model<select id="catalogue-model"><option value="">Choose after refreshing</option></select></label>
+<label>Inference endpoint<select id="catalogue-endpoint"><option value="">Automatic routing</option></select></label>
+<label>Exact routing tag<input id="ai-route" maxlength="160" placeholder="Blank = automatic routing"></label>
+<label>Provider fallbacks<select id="ai-fallback"><option value="">Default (strict when pinned)</option><option value="false">Disabled</option><option value="true">Allowed</option></select></label>
+</div>
+<p id="model-info" class="muted"></p><p id="endpoint-info" class="muted"></p><p id="catalogue-status" role="status" class="muted"></p>
+</div>
+<div class="wide" id="key-field"><label for="ai-key">API key <small id="key-status"></small></label>
+<input id="ai-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Enter only to replace">
+<label><span><input id="clear-ai-key" type="checkbox"> Clear the key on save</span></label>
+<small>Browser-entered keys are kept in server memory until restart. An environment key is used only for its configured service and origin.</small></div>
+</div>
+<details id="ai-advanced"><summary>Advanced request settings</summary>
+<div class="settings-grid">
+<label>Timeout (seconds)<input id="ai-timeout" type="number" min="1" max="90" step="any" required></label>
+<label>Output tokens<input id="ai-tokens" type="number" min="128" max="8000" required></label>
+<label>Context characters<input id="ai-context" type="number" min="8000" max="160000" required></label>
+<label>Response format<select id="ai-format"><option value="json_object">JSON object</option><option value="json_schema">JSON schema</option><option value="none">No wire format preference</option></select></label>
+</div></details>
+<div class="settings-buttons"><button class="primary" id="save-ai-settings">Save settings</button><button type="button" id="test-ai">Test saved connection</button><button type="button" id="reset-ai">Reset to startup settings</button></div>
+<small>Testing a live connection sends one small completion and may use paid API credits.</small>
+<p id="settings-status" role="status" aria-live="polite"></p>
+</form></dialog>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -105,8 +147,10 @@ function render(){
   $("intent-form").hidden=Boolean(active_input||view.choices.length||view.ending);
   document.querySelectorAll("#intent-form button,#intent").forEach(e=>e.disabled=busy);
 }
-async function work(call,message){
-  if(busy||!ready)return;busy=true;render();status(message);
+async function work(call,message,requiresAI=true){
+  if(busy)return;
+  if(requiresAI&&!ready){status("Configure the provider in AI settings before sending an action.",true);return}
+  busy=true;render();status(message);
   try{current=await call();status("Saved · revision "+current.view.revision);return true}
   catch(error){status(error.message,true);try{current=await api(path())}catch{}return false}
   finally{busy=false;render()}
@@ -117,17 +161,167 @@ async function send(text){
   const saved=await work(()=>api(path()+"/input",request),"Resolving action…");
   if(saved&&!current.active_input)$("intent").value="";
 }
-async function recover(operation,id){await work(()=>api(path()+"/"+operation+"/"+encodeURIComponent(id),{}),"Resuming saved checkpoint…")}
+async function recover(operation,id){await work(()=>api(path()+"/"+operation+"/"+encodeURIComponent(id),{}),"Resuming saved checkpoint…",operation!=="set-aside")}
 $("open-form").addEventListener("submit",async e=>{
-  e.preventDefault();if(busy||!ready)return;campaign=$("campaign").value.trim();
-  await work(()=>api(path()+"/start",{}),"Opening campaign…");if(current)confirmSave();
+  e.preventDefault();if(busy)return;campaign=$("campaign").value.trim();
+  await work(()=>api(path()+"/start",{}),"Opening campaign…",false);if(current)confirmSave();
 });
 $("intent-form").addEventListener("submit",e=>{e.preventDefault();send($("intent").value.trim())});
+async function refreshActive(){
+  const config=await api("/api/play/config");ready=config.ready;
+  const route=config.service==="openrouter"?(config.route
+    ? " · "+config.route+(config.allow_fallbacks===true?" preferred":" pinned"):" · automatic"):"";
+  $("provider").textContent=config.mode==="scripted"&&ready?"Scripted · offline":
+    (config.provider||"AI")+" · "+(config.model||"no model selected")+route+" · "+(ready?"configured":"setup required");
+  return config;
+}
+let savedAI, models=[], endpoints=[], endpointModel="", modelsDate="", endpointsDate="", catalogueTicket=0, aiBusy=false;
+const aiStatus=(text,error=false)=>{$("settings-status").textContent=text;$("settings-status").classList.toggle("error",error)};
+async function settingsApi(suffix,method="GET",body){
+  const opts={method, cache:"no-store"};
+  if(body!==undefined){opts.headers={"Content-Type":"application/json","X-Starforged-Settings":"1"};opts.body=JSON.stringify(body)}
+  const response=await fetch("/api/ai/"+suffix,opts);const data=await response.json();
+  if(!response.ok)throw new Error(typeof data.detail==="string"?data.detail:"AI settings request failed.");
+  return data;
+}
+function serviceFields(){
+  const service=$("ai-service").value;
+  $("custom-url-field").hidden=service!=="custom";$("openrouter-catalogue").hidden=service!=="openrouter";
+  for(const id of ["model-field","key-field","ai-advanced"])$(id).hidden=service==="scripted";
+  renderCatalogues();
+}
+function setForm(config){
+  savedAI=config;const settings=config.settings;
+  for(const [id,value] of Object.entries({service:settings.service,url:settings.base_url,model:settings.model,
+    route:settings.route,fallback:settings.allow_fallbacks===null?"":String(settings.allow_fallbacks),
+    timeout:settings.timeout,tokens:settings.output_tokens,context:settings.context_chars,format:settings.response_format}))$("ai-"+id).value=value;
+  $("ai-key").value="";$("clear-ai-key").checked=false;
+  $("key-status").textContent=config.credential_status==="runtime"?"(configured for this process)":
+    config.credential_status==="environment"?"(configured through environment)":"(missing)";
+  const routeName=settings.service==="openrouter"?(settings.route?" · "+settings.route:" · automatic routing"):"";
+  $("ai-active").textContent="Active · "+settings.service+(settings.model?" · "+settings.model:"")+routeName+" · revision "+config.revision;
+  serviceFields();
+}
+function metadata(row){
+  if(!row)return "Availability unverified.";
+  const number=value=>value===null?"unknown":String(value);
+  const info="Context "+number(row.context_length)+" · input / output per million USD "+number(row.input_per_million)+" / "+number(row.output_per_million);
+  const params=row.supported_parameters;
+  const limit=row.max_completion_tokens===null?"":" · max output "+row.max_completion_tokens;
+  return info+limit+(params?(params.includes("response_format")?" · response format listed":" · requested response format may be unsupported"):" · parameter support unverified");
+}
+function renderCatalogues(){
+  const query=$("model-search").value.trim().toLowerCase(), selected=$("ai-model").value.trim();
+  const matches=models.filter(row=>(row.id+" "+row.name).toLowerCase().includes(query)).slice(0,250);
+  $("catalogue-model").replaceChildren(new Option(models.length?"Choose a model":"Choose after refreshing",""),
+    ...matches.map(row=>new Option(row.name+" · "+row.id,row.id)));
+  if(matches.some(row=>row.id===selected))$("catalogue-model").value=selected;
+  const available=endpointModel===selected?endpoints:[];
+  $("catalogue-endpoint").replaceChildren(new Option("Automatic routing",""),...available.map(row=>{
+    const entry=new Option(row.provider+" · "+row.name+" · "+(row.tag||"routing tag unavailable")+(row.shared_tag?" (shared tag · "+(row.input_per_million??"unknown")+" / "+(row.output_per_million??"unknown")+" USD/M)":""),row.tag||"");
+    entry.disabled=!row.tag;return entry;
+  }));
+  const route=$("ai-route").value.trim(), row=available.find(item=>item.tag&&item.tag===route);
+  if(row)$("catalogue-endpoint").value=route;
+  $("model-info").textContent=selected?metadata(models.find(item=>item.id===selected)):"";
+  $("endpoint-info").textContent=route?(row?.shared_tag?"Several endpoint listings share this tag. Routing cannot select a unique variant; prices and parameters may differ.":metadata(row)):
+    "Automatic routing lets OpenRouter choose a serving endpoint.";
+}
+function changedModel(){
+  catalogueTicket++; endpoints=[];endpointModel="";endpointsDate="";
+  $("ai-route").value="";$("ai-fallback").value="";
+  $("catalogue-status").textContent="Model changed. Refresh available endpoints or enter a routing tag.";
+  renderCatalogues();
+}
+async function refreshCatalogue(forModel){
+  const requested=forModel?$("ai-model").value.trim():null;
+  if(forModel&&!requested){$("catalogue-status").textContent="Enter or choose a model first.";return}
+  const ticket=++catalogueTicket;
+  $("catalogue-status").textContent=forModel?"Loading providers…":"Loading models…";
+  try{
+    const result=await settingsApi("catalogue","POST",{model:requested});
+    if(ticket!==catalogueTicket||$("ai-service").value!=="openrouter"||
+       (forModel&&$("ai-model").value.trim()!==requested))return;
+    const stamp=new Date(result.fetched_at).toLocaleString();
+    if(forModel){endpoints=result.items;endpointModel=requested;endpointsDate=stamp}
+    else{models=result.items;modelsDate=stamp}
+    renderCatalogues();
+    $("catalogue-status").textContent=result.items.length
+      ? (forModel?"Providers":"Models")+" fetched "+(forModel?endpointsDate:modelsDate)+". Availability may change."
+      : "No catalogue entries returned. Manual entry is available.";
+  }catch(error){
+    if(ticket===catalogueTicket)$("catalogue-status").textContent=error.message+" Manual entry is available.";
+  }
+}
+$("open-ai-settings").addEventListener("click",async()=>{
+  if(!$("ai-dialog").open)$("ai-dialog").showModal();
+  try{const config=await settingsApi("settings");setForm(config);aiStatus(config.error||"")}
+  catch(error){aiStatus(error.message,true)}
+});
+$("close-ai-settings").onclick=()=>$("ai-dialog").close();
+$("ai-dialog").addEventListener("close",()=>{$("ai-key").value=""});
+$("ai-service").onchange=()=>{catalogueTicket++;$("ai-route").value="";$("ai-fallback").value="";serviceFields()};
+$("model-search").oninput=renderCatalogues;
+$("ai-model").oninput=changedModel;
+$("ai-route").oninput=renderCatalogues;
+$("catalogue-model").onchange=()=>{if($("catalogue-model").value){$("ai-model").value=$("catalogue-model").value;changedModel()}};
+$("catalogue-endpoint").onchange=()=>{$("ai-route").value=$("catalogue-endpoint").value;$("ai-fallback").value="";renderCatalogues()};
+$("refresh-models").onclick=()=>refreshCatalogue(false);
+$("refresh-endpoints").onclick=()=>refreshCatalogue(true);
+async function settingWork(call,message){
+  if(aiBusy||busy||!savedAI)return;
+  aiBusy=true;aiStatus(message);
+  for(const id of ["save-ai-settings","test-ai","reset-ai"])$(id).disabled=true;
+  try{await call()}catch(error){aiStatus(error.message,true)}
+  finally{aiBusy=false;for(const id of ["save-ai-settings","test-ai","reset-ai"])$(id).disabled=false}
+}
+$("ai-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(!savedAI||busy)return;
+  const service=$("ai-service").value, fallback=$("ai-fallback").value;
+  const settings={service,base_url:service==="custom"?$("ai-url").value.trim():"",
+    model:service==="scripted"?"":$("ai-model").value.trim(),
+    route:service==="openrouter"?$("ai-route").value.trim():"",
+    allow_fallbacks:service==="openrouter"&&fallback!==""?fallback==="true":null,
+    timeout:Number($("ai-timeout").value),output_tokens:Number($("ai-tokens").value),
+    context_chars:Number($("ai-context").value),response_format:$("ai-format").value};
+  const old=savedAI.settings,key=service==="scripted"?"":$("ai-key").value;
+  const keyAction=$("clear-ai-key").checked?"clear":key?"replace":"keep";
+  let confirmOrigin=false,confirmRoute=false;
+  if(service==="custom"&&settings.base_url&&(old.service==="openrouter"||old.base_url)){
+    const origin=url=>{try{return new URL(url).origin}catch{return ""}};
+    if(old.service==="openrouter"||origin(old.base_url)!==origin(settings.base_url)){
+      if(!window.confirm("Use this new endpoint origin? The previous endpoint key will not be reused."))return;
+      confirmOrigin=true;
+    }
+  }
+  if(old.service==="openrouter"&&service==="openrouter"&&old.model!==settings.model&&(old.route||settings.route)){
+    if(!window.confirm(settings.route?"Use the exact routing tag shown for this changed model?":
+          "Change the model and switch from the previous pinned endpoint to automatic routing?"))return;
+    confirmRoute=true;
+  }
+  $("ai-key").value="";
+  await settingWork(async()=>{
+    const result=await settingsApi("settings","PUT",{revision:savedAI.revision,settings,key_action:keyAction,
+      key:keyAction==="replace"?key:null,confirm_origin_change:confirmOrigin,confirm_route_for_model:confirmRoute});
+    setForm(result);await refreshActive();
+    aiStatus(result.error||"Saved. The next action or retry uses these settings.",Boolean(result.error));
+  },"Saving AI settings…");
+});
+$("reset-ai").onclick=()=>settingWork(async()=>{
+  if(!window.confirm("Reset AI settings and clear the browser-entered key? Campaigns are preserved.")){aiStatus("");return}
+  const result=await settingsApi("reset","POST",{revision:savedAI.revision});setForm(result);await refreshActive();
+  aiStatus(result.error||"Startup settings restored.",Boolean(result.error));
+},"Resetting settings…");
+$("test-ai").onclick=()=>settingWork(async()=>{
+  const result=await settingsApi("test","POST",{revision:savedAI.revision});
+  aiStatus(result.status==="offline"?"Offline mode needs no connection.":
+    "Structured reply verified · "+result.elapsed_ms+" ms · "+(result.serving_provider||"serving provider unreported")+
+    (result.total_tokens===null?"":" · "+result.total_tokens+" tokens"));
+},"Testing saved connection…");
 (async()=>{
   try{
-    const config=await api("/api/play/config");ready=config.ready;
-    $("provider").textContent=config.ready?(config.mode==="live"?config.provider+" · "+config.model+" · configured":"Scripted · offline"):"Provider setup required";
-    if(!ready){status(config.error||"Configure the provider on this machine.",true);return}
+    const config=await refreshActive();
+    if(!ready)status(config.error||"Configure the provider in AI settings.",true);
     try{const saved=localStorage.getItem("starforged.campaign");if(saved)$("campaign").value=saved}catch{}
   }catch(error){status(error.message,true)}
 })();

@@ -1,18 +1,23 @@
+from dataclasses import replace
 from functools import lru_cache
 from os import environ
 from pathlib import Path
-from re import fullmatch
+from re import IGNORECASE, fullmatch
 import sqlite3
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from .ai_settings import SettingsRevision, UpdateSettings, settings_store
 from .adjudication import PlayerInput, ScriptedSession, ScriptedStation
 from .campaign_store import CampaignStore, OperationConflict, StaleRevision
 from .controller import GameplayController, TurnRejected
-from .live_provider import ChatTransport, LiveAdjudicator, ProviderConfig, ProviderError
+from .live_provider import ChatTransport, LiveAdjudicator, ProviderError
+from .openrouter import catalogue
+from .world import WorldRecord
 from .play_session import PlaySession
 from .rules.reference import ReferenceRepository
 from .silent_station import silent_station
@@ -89,33 +94,29 @@ def play_page() -> FileResponse:
     return FileResponse(Path(__file__).with_name("static") / "play.html", media_type="text/html")
 
 
-def _mode() -> str:
-    return environ.get("STARFORGED_AI_MODE", "scripted")
-
-
 @app.get("/api/play/config")
 def play_configuration() -> dict:
-    mode = _mode()
-    if mode == "scripted":
-        return {"mode": mode, "ready": True, "provider": "Offline scripted", "model": None}
-    if mode == "live":
-        try:
-            config = ProviderConfig.from_environment()
-        except ProviderError as exc:
-            return {"mode": mode, "ready": False, "error": str(exc)}
-        return {"mode": mode, "ready": True, "provider": config.label, "model": config.model}
-    return {"mode": mode, "ready": False, "error": "Set the server mode to scripted or live."}
+    active = settings_store().active()
+    settings = active.settings
+    return {
+        "mode": "scripted" if settings.service == "scripted" else "live",
+        "service": settings.service, "ready": not active.error, "error": active.error,
+        "provider": ("Offline scripted" if settings.service == "scripted" else
+                     "OpenRouter" if settings.service == "openrouter" else active.config.label if active.config else "Custom"),
+        "model": settings.model or None, "route": settings.route or None,
+        "revision": active.revision, "allow_fallbacks": settings.allow_fallbacks,
+    }
 
 
-def _play_session(campaign: str, *, create: bool = False) -> PlaySession:
+def _play_session(campaign: str, *, create: bool = False, use_provider: bool = True) -> PlaySession:
     if not fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", campaign):
         raise HTTPException(422, "Use a campaign name with lowercase letters, numbers and hyphens.")
-    if _mode() == "scripted":
-        provider = ScriptedStation()
-    elif _mode() == "live":
-        provider = LiveAdjudicator(ChatTransport(ProviderConfig.from_environment()))
-    else:
-        raise ProviderError("Set the server mode to scripted or live.")
+    provider = None
+    if use_provider:
+        active = settings_store().active()
+        if active.error:
+            raise ProviderError(active.error)
+        provider = LiveAdjudicator(ChatTransport(active.config)) if active.config else ScriptedStation()
     root = Path(environ.get("STARFORGED_SAVE_DIR", "saves")).resolve()
     path = root / f"{campaign}.sqlite3"
     store = CampaignStore(path)
@@ -157,13 +158,13 @@ def _same_origin(request: Request) -> None:
 
 @app.get("/api/play/{campaign}")
 def read_play(campaign: str):
-    return _play_call(lambda: _play_session(campaign).inspect())
+    return _play_call(lambda: _play_session(campaign, use_provider=False).inspect())
 
 
 @app.post("/api/play/{campaign}/start")
 def start_play(campaign: str, request: Request):
     _same_origin(request)
-    return _play_call(lambda: _play_session(campaign, create=True).inspect())
+    return _play_call(lambda: _play_session(campaign, create=True, use_provider=False).inspect())
 
 
 @app.post("/api/play/{campaign}/input")
@@ -177,7 +178,93 @@ def recover_play(campaign: str, operation: Literal["retry", "set-aside", "narrat
     _same_origin(request)
 
     def recover():
-        session = _play_session(campaign)
+        session = _play_session(campaign, use_provider=operation != "set-aside")
         return {"retry": session.retry, "set-aside": session.set_aside, "narrate": session.narrate}[operation](input_id)
 
     return _play_call(recover)
+
+
+class CatalogueRequest(WorldRecord):
+    model: str | None = None
+
+
+class ConnectionProbe(WorldRecord):
+    ok: Literal[True]
+
+
+def _local_settings_request(request: Request, *, write: bool = False) -> None:
+    host = request.headers.get("host", "")
+    if not fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", host, flags=IGNORECASE):
+        raise HTTPException(403, "AI settings are available only from the local game origin")
+    origin = request.headers.get("origin")
+    expected = f"{request.url.scheme}://{host}"
+    if ((origin is not None and origin != expected)
+        or (write and (origin != expected or request.headers.get("x-starforged-settings") != "1"))):
+        raise HTTPException(403, "Open the local game to change or test AI settings")
+
+
+@app.middleware("http")
+async def _settings_cache_control(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/ai/") or request.url.path == "/api/play/config":
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def _settings_body(request: Request, schema):
+    _local_settings_request(request, write=True)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "AI settings requests require JSON")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 8192:
+            raise HTTPException(413, "The AI settings request is too large")
+        raw.extend(chunk)
+    try:
+        return schema.model_validate_json(raw)
+    except (ValidationError, ValueError):
+        # The default body-validation response includes the rejected input.
+        raise HTTPException(422, "Invalid AI settings request") from None
+
+
+@app.get("/api/ai/settings")
+def get_ai_settings(request: Request):
+    _local_settings_request(request)
+    return settings_store().active().public()
+
+
+@app.put("/api/ai/settings")
+async def save_ai_settings(request: Request):
+    update = await _settings_body(request, UpdateSettings)
+    return _play_call(lambda: settings_store().update(update).public())
+
+
+@app.post("/api/ai/reset")
+async def reset_ai_settings(request: Request):
+    update = await _settings_body(request, SettingsRevision)
+    return _play_call(lambda: settings_store().reset(update.revision).public())
+
+
+@app.post("/api/ai/catalogue")
+async def refresh_ai_catalogue(request: Request):
+    query = await _settings_body(request, CatalogueRequest)
+    return await run_in_threadpool(_play_call, lambda: catalogue(query.model, credential=settings_store().catalogue_key()))
+
+
+@app.post("/api/ai/test")
+async def test_ai_connection(request: Request):
+    requested = await _settings_body(request, SettingsRevision)
+
+    def probe():
+        active = settings_store().active()
+        if active.revision != requested.revision:
+            raise StaleRevision("AI settings changed. Reload them before testing")
+        if active.error:
+            raise ProviderError(active.error)
+        if not active.config:
+            return {"status": "offline", "revision": active.revision}
+        transport = ChatTransport(replace(active.config, output_tokens=128))
+        transport.ask("connection_test", 'Reply with {"ok":true} only.', {}, TypeAdapter(ConnectionProbe), attempts=1)
+        return {"status": "passed", "structured_probe": True, "revision": active.revision, **transport.diagnostics}
+
+    return await run_in_threadpool(_play_call, probe)
