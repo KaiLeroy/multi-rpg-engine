@@ -45,6 +45,7 @@ jobs:
       - name: Bootstrap and repeat offline
         shell: powershell
         run: |
+          $runnerPath = $env:Path
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'sf-fresh-user'
           $env:UV_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'uv-cache'
@@ -59,6 +60,9 @@ jobs:
           if ((Get-Item $python.FullName).LastWriteTimeUtc -ne $python.LastWriteTimeUtc) {
             throw 'The Python environment was replaced on repeat launch'
           }
+          $env:Path = $runnerPath
+          .venv/Scripts/python.exe scripts/smoke_zip_update.py
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated ZIP update smoke failed' }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

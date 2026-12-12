@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-018 — In-app AI settings and OpenRouter routing](tasks/SF-018.md). After review, launch the game, choose the user’s OpenRouter model and routing policy, explicitly test the connection, and play The Silent Station without manual rules administration. Evaluate contextual plausibility, variety, unexpected interactions and enjoyment before expanding mechanics.
+Current task is [SF-019 — Setup fixes, durable local configuration and ZIP-compatible updater](tasks/SF-019.md). After review, install this milestone once from ZIP, import an existing campaign, verify remembered credentials across restart, and try the explicit OpenRouter probe. Then play The Silent Station and evaluate contextual plausibility, variety, unexpected interactions and enjoyment before expanding mechanics.

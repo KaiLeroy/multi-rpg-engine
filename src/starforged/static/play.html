@@ -84,7 +84,8 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 <div class="wide" id="key-field"><label for="ai-key">API key <small id="key-status"></small></label>
 <input id="ai-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Enter only to replace">
 <label><span><input id="clear-ai-key" type="checkbox"> Clear the key on save</span></label>
-<small>Browser-entered keys are kept in server memory until restart. An environment key is used only for its configured service and origin.</small></div>
+<label id="remember-key-field"><span><input id="remember-ai-key" type="checkbox"> Remember API key on this Windows account</span></label>
+<small id="key-help">Browser-entered keys stay in memory unless remembered. A scoped environment key can be used after restart or reset.</small></div>
 </div>
 <details id="ai-advanced"><summary>Advanced request settings</summary>
 <div class="settings-grid">
@@ -94,7 +95,7 @@ dialog::backdrop{background:#080b0de0}.settings-head{display:flex;justify-conten
 <label>Response format<select id="ai-format"><option value="json_object">JSON object</option><option value="json_schema">JSON schema</option><option value="none">No wire format preference</option></select></label>
 </div></details>
 <div class="settings-buttons"><button class="primary" id="save-ai-settings">Save settings</button><button type="button" id="test-ai">Test saved connection</button><button type="button" id="reset-ai">Reset to startup settings</button></div>
-<small>Testing a live connection sends one small completion and may use paid API credits.</small>
+<small>Testing sends one completion and may use the configured output-token budget, including reasoning tokens. It may use paid API credits.</small>
 <p id="settings-status" role="status" aria-live="polite"></p>
 </form></dialog>
 <script>
@@ -181,7 +182,16 @@ async function settingsApi(suffix,method="GET",body){
   const opts={method, cache:"no-store"};
   if(body!==undefined){opts.headers={"Content-Type":"application/json","X-Starforged-Settings":"1"};opts.body=JSON.stringify(body)}
   const response=await fetch("/api/ai/"+suffix,opts);const data=await response.json();
-  if(!response.ok)throw new Error(typeof data.detail==="string"?data.detail:"AI settings request failed.");
+  if(!response.ok){
+    const detail=data.detail;
+    if(detail&&typeof detail.message==="string"){
+      const diagnostic=detail.reachable?" Provider responded, but the structured test did not pass. "+
+        "Finish: "+(detail.finish_reason??"unknown")+" · completion tokens "+(detail.completion_tokens??"unknown")+
+        " · reasoning tokens "+(detail.reasoning_tokens??"unknown")+".":"";
+      throw new Error(detail.message+diagnostic);
+    }
+    throw new Error(typeof detail==="string"?detail:"AI settings request failed.");
+  }
   return data;
 }
 function serviceFields(){
@@ -196,8 +206,14 @@ function setForm(config){
     route:settings.route,fallback:settings.allow_fallbacks===null?"":String(settings.allow_fallbacks),
     timeout:settings.timeout,tokens:settings.output_tokens,context:settings.context_chars,format:settings.response_format}))$("ai-"+id).value=value;
   $("ai-key").value="";$("clear-ai-key").checked=false;
+  $("remember-key-field").hidden=!config.remember_supported;
+  $("remember-ai-key").checked=config.remembered;
+  $("key-help").textContent=config.remember_supported
+    ?"Remembering uses Windows CurrentUser protection. Memory-only keys need re-entry after restart unless an environment key is configured."
+    :"This platform supports session-only or environment keys.";
   $("key-status").textContent=config.credential_status==="runtime"?"(configured for this process)":
-    config.credential_status==="environment"?"(configured through environment)":"(missing)";
+    config.credential_status==="environment"?"(configured through environment)":
+    config.credential_status==="remembered"?"(remembered on Windows)":config.credential_status==="locked"?"(re-entry needed)":"(missing)";
   const routeName=settings.service==="openrouter"?(settings.route?" · "+settings.route:" · automatic routing"):"";
   $("ai-active").textContent="Active · "+settings.service+(settings.model?" · "+settings.model:"")+routeName+" · revision "+config.revision;
   serviceFields();
@@ -212,11 +228,14 @@ function metadata(row){
 }
 function renderCatalogues(){
   const query=$("model-search").value.trim().toLowerCase(), selected=$("ai-model").value.trim();
-  const matches=models.filter(row=>(row.id+" "+row.name).toLowerCase().includes(query)).slice(0,250);
+  const compare=(left,right)=>left<right?-1:left>right?1:0;
+  const alphabetical=(left,right)=>compare(left.toLowerCase(),right.toLowerCase());
+  const matches=[...models].sort((a,b)=>alphabetical(a.name,b.name)||compare(a.id,b.id)).filter(row=>(row.id+" "+row.name).toLowerCase().includes(query)).slice(0,250);
   $("catalogue-model").replaceChildren(new Option(models.length?"Choose a model":"Choose after refreshing",""),
     ...matches.map(row=>new Option(row.name+" · "+row.id,row.id)));
   if(matches.some(row=>row.id===selected))$("catalogue-model").value=selected;
-  const available=endpointModel===selected?endpoints:[];
+  const available=endpointModel===selected?[...endpoints].sort((a,b)=>alphabetical(a.provider,b.provider)||
+    alphabetical(a.name,b.name)||compare(a.tag??"",b.tag??"")):[];
   $("catalogue-endpoint").replaceChildren(new Option("Automatic routing",""),...available.map(row=>{
     const entry=new Option(row.provider+" · "+row.name+" · "+(row.tag||"routing tag unavailable")+(row.shared_tag?" (shared tag · "+(row.input_per_million??"unknown")+" / "+(row.output_per_million??"unknown")+" USD/M)":""),row.tag||"");
     entry.disabled=!row.tag;return entry;
@@ -302,13 +321,13 @@ $("ai-form").addEventListener("submit",async e=>{
   $("ai-key").value="";
   await settingWork(async()=>{
     const result=await settingsApi("settings","PUT",{revision:savedAI.revision,settings,key_action:keyAction,
-      key:keyAction==="replace"?key:null,confirm_origin_change:confirmOrigin,confirm_route_for_model:confirmRoute});
+      key:keyAction==="replace"?key:null,remember:service!=="scripted"&&savedAI.remember_supported?$("remember-ai-key").checked:null,confirm_origin_change:confirmOrigin,confirm_route_for_model:confirmRoute});
     setForm(result);await refreshActive();
     aiStatus(result.error||"Saved. The next action or retry uses these settings.",Boolean(result.error));
   },"Saving AI settings…");
 });
 $("reset-ai").onclick=()=>settingWork(async()=>{
-  if(!window.confirm("Reset AI settings and clear the browser-entered key? Campaigns are preserved.")){aiStatus("");return}
+  if(!window.confirm("Reset AI settings and clear the browser-entered and remembered key? Campaigns are preserved.")){aiStatus("");return}
   const result=await settingsApi("reset","POST",{revision:savedAI.revision});setForm(result);await refreshActive();
   aiStatus(result.error||"Startup settings restored.",Boolean(result.error));
 },"Resetting settings…");
