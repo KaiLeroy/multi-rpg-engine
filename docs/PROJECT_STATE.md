@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-013 implementation pending review | Proposed next task: scenario-required adventure moves and a selected asset.
+Date: 2026-12-12 | Phase: SF-014 implementation pending review | Proposed next task: selected Tech asset ability.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -58,4 +58,9 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-013 adds direct and Endure-triggered Face Death and Face Desolation, irreversible dead and lost states, separate extreme oaths and matching burden clearance, and the Endure Stress table’s compulsory Forsake on an actual vow. SQLite v6 opens v3–v5 saves and preserves old receipts on the first accepted write.
 - SF-013 passed 686 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable sync and offline pytest. An actual SF-012 v5 save with a blocked nested Endure result resumed through Face Death on v6, preserving the original parent and nested rolls, cost records and byte-for-byte operation receipt. The pull request records the full CI matrix and Windows launcher results.
 - The severe timed rows, fear/compulsion, empty-meter cost gaps, unsupported relationship consequences, repeated burden linkage and further oath chains remain explicit limitations. The fixture covers two bounded emergency objectives. General quest scheduling and real campaign migration remain future work.
-- Next, implement the adventure moves and selected asset required by the scenario, then persistent world and AI/UI integration.
+- The central design chat accepted SF-013 after reviewing the implementation, migration and tests and independently confirming CI. PR #13 merged at `1758bd4`. [SF-013 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48904443175)
+- SF-014 adds Secure an Advantage, Compel and Check Your Gear to the durable research fixture. A source-linked add applies to the next ordinary action roll, including supported nested rolls. Observations, progress rolls, oracle draws and no-roll costs preserve it. The controller records consent, keeper access, specific item ownership and outstanding costs.
+- SQLite v7 upgrades valid v3–v6 fixture saves on their first accepted write. A saved SF-013 threshold choice resumed and preserved its original roll and byte-identical receipt, without retroactive adds or inventory. General campaign migration remains a pre-playtest gate.
+- SF-014 passed 726 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The pull request records the full CI and launcher results.
+- The fixture has bounded preparation targets, one keeper request, one uncertain item, and an explicitly unsupported conduit-inspection demand. Connections, assets, general NPC and item simulation, and specialized cost routing remain deferred.
+- Next, verify and implement the selected Tech asset ability against the official card, then transition to the persistent world and scripted action/adjudication boundary, followed by live AI and a minimal playable interface.

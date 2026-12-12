@@ -5,15 +5,29 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
-from .turn import CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
+from .rules.momentum import MomentumRoll
+from .turn import SECURE_ADVANTAGE, CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 6
-_ADDITIVE_SCHEMAS = {3, 4, 5}
+_SCHEMA_VERSION = 7
+_ADDITIVE_SCHEMAS = {3, 4, 5, 6}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-013 fixture at a new path."
+    "to resume it, or create an SF-014 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
+
+
+def _recorded_rolls(view: TurnView) -> tuple[MomentumRoll | None, ...]:
+    pending = view.investigation
+    threshold = view.threshold
+    quest = view.quest or (threshold.quest if threshold else None)
+    return (
+        pending.roll if pending else None,
+        pending.suffer.roll if pending and pending.suffer else None,
+        threshold.roll if threshold else None,
+        quest.oath if quest else None,
+        quest.follow_up_oath if quest else None,
+    )
 
 
 class OperationConflict(ValueError):
@@ -32,7 +46,8 @@ class CampaignStore:
 
     def initialize(self, state: CampaignState) -> None:
         state = CampaignState.model_validate(state)
-        if state.revision != 0 or state.pending is not None or state.quest_pending is not None or state.threshold_pending is not None:
+        if (state.revision != 0 or state.pending is not None or state.quest_pending is not None
+            or state.threshold_pending is not None or state.next_roll_add is not None):
             raise ValueError("A new campaign must have revision zero and no pending action")
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -77,11 +92,50 @@ class CampaignStore:
         row = connection.execute("SELECT state FROM campaign WHERE singleton = 1").fetchone()
         if row is None:
             raise ValueError("Campaign snapshot is missing")
-        return CampaignState.model_validate_json(row[0])
+        state = CampaignState.model_validate_json(row[0])
+        pending = state.pending
+        threshold = state.threshold_pending
+        quest = state.quest_pending or (threshold.quest if threshold else None)
+        rolls = (
+            pending.roll if pending else None,
+            pending.suffer.roll if pending and pending.suffer else None,
+            threshold.roll if threshold else None,
+            quest.oath if quest else None,
+            quest.follow_up_oath if quest else None,
+        )
+        spent = tuple(roll for roll in rolls if roll and roll.add_source)
+        if state.adventure_site is not None and state.revision > 0:
+            receipt = cls._view_at(connection, state.revision)
+            if receipt.next_roll_add != state.next_roll_add:
+                raise ValueError("Saved next-roll entitlement does not match the current receipt")
+        if state.next_roll_add or spent:
+            sources = {roll.add_source for roll in spent}
+            if state.next_roll_add is not None:
+                sources.add(state.next_roll_add)
+            for source in sources:
+                origin = cls._view_at(connection, source.earned_revision)
+                result = origin.investigation
+                if (origin.next_roll_add != source or origin.action_id != source.action_id
+                    or result is None or result.move_id != SECURE_ADVANTAGE
+                    or result.adventure.earned_add != source):
+                    raise ValueError("Next-roll add lacks an earning Secure an Advantage receipt")
+            for roll in spent:
+                consumed = cls._view_at(connection, roll.add_used_revision)
+                if roll not in _recorded_rolls(consumed):
+                    raise ValueError("Saved add use does not match its consumption receipt")
+        return state
+
+    @staticmethod
+    def _view_at(connection: sqlite3.Connection, revision: int) -> TurnView:
+        row = connection.execute("SELECT event FROM turn_log WHERE revision = ?", (revision,)).fetchone()
+        if row is None:
+            raise ValueError("Missing journal receipt for a next-roll add")
+        return TurnEvent.model_validate_json(row[0]).view
 
     def load(self) -> CampaignState:
         """Read internal authoritative state. Use the controller for player views."""
         with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
             return self._load(connection)
 
     def history(self) -> tuple[TurnEvent, ...]:

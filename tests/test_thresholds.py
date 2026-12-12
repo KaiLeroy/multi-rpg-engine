@@ -390,5 +390,5 @@ def test_v5_blocked_endure_receipt_migrates_without_rerolling(tmp_path, referenc
     assert after.stage == "completed" and after.investigation.suffer.table == table.investigation.suffer.table
     assert q.dice.calls == [6, 10, 10, 6, 10, 10, 10, 10, 6, 10, 10]
     with sqlite3.connect(q.store.path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         assert old == db.execute("SELECT event FROM turn_log WHERE revision = ?", (table.revision,)).fetchone()[0]

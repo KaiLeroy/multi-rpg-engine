@@ -2,9 +2,10 @@
 
 from collections.abc import Callable
 
-from .rules.action_roll import _validate_integer, roll_action
+from .ordinary import ordinary_roll
+from .rules.action_roll import _validate_integer
 from .rules.conditions import Impact
-from .rules.momentum import evaluate_momentum, finalize_momentum_roll
+from .rules.momentum import finalize_momentum_roll
 from .rules.progress import ProgressTrack, Rank, roll_progress
 from .turn import (
     CampaignState, ChooseBurn, ChooseQuest, ForsakeVow, FulfillVow, QuestCheckpoint,
@@ -87,10 +88,7 @@ def _award(
 def _oath(
     state: CampaignState, vow: Vow, checkpoint: QuestCheckpoint, dice: _Dice, *, follow_up: bool = False,
 ) -> tuple[CampaignState, QuestCheckpoint]:
-    roll = evaluate_momentum(
-        roll_action(base_value=state.character.heart, adds=0, dice_source=dice),
-        state.character.momentum,
-    )
+    state, roll = ordinary_roll(state, state.character.heart, dice)
     state = _put(state, vow)
     checkpoint = checkpoint.model_copy(update={
         "stage": "oath_burn", "choices": (), "follow_up_oath" if follow_up else "oath": roll,
@@ -180,7 +178,9 @@ def _interact(
     elif interaction == "secure_data" and vow.vow_id == _RESEARCH:
         accessible = (
             state.research_access == "terminal" and "archive_index" in state.known_fact_ids
-            or state.research_access == "sealed_section" and state.hatch_access == "open"
+            or state.research_access == "sealed_section" and (
+                state.hatch_access == "open" or (state.adventure_site and state.adventure_site.keeper == "authorized")
+            )
         )
         if not accessible:
             raise TurnRejected("Establish access to the research copy first")
@@ -227,10 +227,13 @@ def start_quest(
     if isinstance(proposal, ReachMilestone):
         achievement = proposal.achievement_id
         relevant = (
-            {"archive_index", "hatch_open", "secure_data"} if vow.vow_id == _RESEARCH
+            {"archive_index", "hatch_open", "keeper_key", "secure_data"} if vow.vow_id == _RESEARCH
             else set(_THRESHOLD_ACHIEVEMENTS[vow.burden]) if vow.burden else {"verify_backup", "recover_backup"}
         )
         committed = (*state.known_fact_ids, *vow.achievements)
+        if (state.research_access == "sealed_section" and state.adventure_site
+            and state.adventure_site.keeper == "authorized"):
+            committed = (*committed, "keeper_key")
         if achievement not in relevant or achievement not in committed or achievement in vow.milestones:
             raise TurnRejected("Select a distinct, committed, meaningful accomplishment for this vow")
         if achievement == "hatch_open" and state.research_access != "sealed_section":

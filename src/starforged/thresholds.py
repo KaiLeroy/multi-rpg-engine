@@ -3,9 +3,9 @@
 from collections.abc import Callable
 
 from .quests import TurnRejected, continue_quest, start_quest, start_threshold_oath, update_burden
-from .rules.action_roll import roll_action
+from .ordinary import ordinary_roll
 from .rules.conditions import Impact
-from .rules.momentum import evaluate_momentum, finalize_momentum_roll
+from .rules.momentum import finalize_momentum_roll
 from .turn import (
     FACE_DEATH, FACE_DESOLATION, FORSAKE_VOW, CampaignState, CharacterEnding,
     ChooseBurn, ChooseQuest, ChooseThreshold, FaceThreshold, ForsakeVow, Investigation,
@@ -87,9 +87,7 @@ def _end(
 def _roll(
     state: CampaignState, checkpoint: ThresholdCheckpoint, dice: _Dice,
 ) -> tuple[CampaignState, ThresholdCheckpoint]:
-    roll = evaluate_momentum(
-        roll_action(base_value=state.character.heart, dice_source=dice), state.character.momentum,
-    )
+    state, roll = ordinary_roll(state, state.character.heart, dice)
     checkpoint = checkpoint.model_copy(update={"roll": roll, "choices": ()})
     if roll.burn_preview is not None:
         return state, checkpoint.model_copy(update={"stage": "threshold_burn"})

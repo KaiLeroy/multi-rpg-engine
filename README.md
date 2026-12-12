@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-013 uses SQLite schema v6. Valid SF-010 v3, SF-011 v4 and SF-012 v5 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
+SF-014 uses SQLite schema v7. Valid SF-010 v3, SF-011 v4, SF-012 v5 and SF-013 v6 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -249,3 +249,15 @@ On a weak hit, read the vision and choose `sacrifice` or `swear` through `Choose
 Use the linked vow ID for these scripted interactions and propose each meaningful accomplishment with `ReachMilestone`. Once its actual goal is established, `FulfillVow` clears that burden on a strong or weak hit, even while a weak-hit choice is pending. Forsaking, recommitting and unrelated fulfillment leave the burden in place.
 
 `view.character_status` distinguishes active, dead and lost. At a terminal ending, `view.ending` records the reason and `view.investigation` retains any interrupted parent and costs. The controller preserves paid costs and already committed benefits. Benefits still withheld at the ending remain unearned. Read the save or replay an existing operation receipt to inspect it. Severe injury timing, fear or compulsion, recursive suffer chains and general campaign migration remain deferred.
+
+
+### Preparation, persuasion and gear
+
+Enable `with_adventure=True` on a new research fixture. Submit the following proposals through `StartAction`. Use the committed action ID and current revision for any `ChooseBurn`, `ChooseAdventure` or consequence operation.
+
+- **Secure an Advantage** uses `SecureAdvantage` with `maintenance_console` or `relay_panel` and an authorized stat approach. Either hit commits the preparation. A strong hit awards +2 momentum and a next-roll add. A weak hit offers `momentum` or `next_roll_add`. Each preparation site can resolve once.
+- **Compel** uses `Compel` with `station_keeper`, request `staff_entrance` and leverage `crew_credit`. The keeper can grant a usable key to the sealed-section route. Barter requires the diagnostic cable. Inciting the keeper is unavailable in this fixture. A weak hit commits +1 momentum with the counteroffer. Use `accept` or `decline`. Accepted terms may immediately transfer the cable or credit the crew. A required conduit inspection remains pending without granting access.
+- **Check Your Gear** uses `CheckGear` with `gear_pouch` and `diagnostic_cable` while possession is uncertain. A hit establishes ownership. A strong hit grants +1 momentum. A weak hit requires `sacrifice_resources` for one supply or `lose_momentum` for two momentum with a delay. Ownership remains visible while paying. An unpaid remainder keeps the action pending. The saved roll retains its original supply after payment.
+- **Misses** commit no reward. Submit `ResolveConsequence` with obligation `adventure_price`, the proposed target, and its matching setback (`console_setback`, `relay_setback`, `keeper_refusal` or `cable_absence`). Propose the narrative price or a fitting suffer cost. Dedicated Pay the Price table execution remains excluded.
+
+`view.next_roll_add` identifies the action and revision that earned the +1. The consuming roll records that source and its own revision. In this fixture, observations, progress rolls, oracle draws and costs with no roll leave the add available. The next ordinary action roll uses it automatically, including a nested roll when it is next. An accepted keeper key can support an explicit `keeper_key` research milestone after the sealed transfer. These fixture records cover two preparation opportunities, one NPC request and one uncertain item. They do not extend the inventory or NPC system beyond that scope.

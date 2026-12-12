@@ -5,15 +5,27 @@ from collections.abc import Callable
 from pydantic import TypeAdapter
 
 from .campaign_store import CampaignStore
+from .ordinary import ordinary_roll
 from .quests import TurnRejected, continue_quest, start_quest
 from .thresholds import continue_threshold, from_endure, start_direct
-from .rules.action_roll import _roll_die, roll_action
+from .rules.action_roll import _roll_die
 from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, draw_suffer_table
-from .rules.momentum import MomentumRoll, evaluate_momentum, finalize_momentum_roll
+from .rules.momentum import MomentumRoll, NextRollAdd, finalize_momentum_roll
 from .turn import (
+    CHECK_GEAR,
+    COMPEL,
     FACE_DANGER,
+    GEAR_ITEM,
+    SECURE_ADVANTAGE,
+    Adventure,
+    AdventureProposal,
+    CheckGear,
+    ChooseAdventure,
+    Compel,
+    Counteroffer,
+    SecureAdvantage,
     HEAL,
     HEARTEN,
     RESUPPLY,
@@ -63,6 +75,27 @@ _RECOVERY_APPROACHES = {
     RESUPPLY: {"barter", "threaten", "steal", "scavenge"},
 }
 _RECOVERY_MISS_FACTS = {HEAL: "aid_setback", HEARTEN: "refuge_setback", RESUPPLY: "locker_setback"}
+
+_ADVENTURE_TARGETS = {
+    "compel": ("station_keeper", COMPEL),
+    "check_gear": ("gear_pouch", CHECK_GEAR),
+}
+_PREPARATIONS = {
+    "maintenance_console": ("preparation", "console_setback", "You chart a protected route through the maintenance access."),
+    "relay_panel": ("relay_preparation", "relay_setback", "You insulate the secondary connection so it will hold under load."),
+}
+_ADVENTURE_SETBACKS = {COMPEL: "keeper_refusal", CHECK_GEAR: "cable_absence"}
+_KEEPER_BENEFIT = "The keeper grants a usable key to the staff entrance."
+_COUNTEROFFERS = {
+    "heart": Counteroffer(condition="acknowledge_crew", benefit=_KEEPER_BENEFIT,
+                          terms="Publicly credit the maintenance crew for preserving the research."),
+    "iron": Counteroffer(condition="inspect_conduit", benefit=_KEEPER_BENEFIT,
+                         terms="Inspect the energized conduit before the keeper lets anyone through."),
+    "shadow": Counteroffer(condition="acknowledge_crew", benefit=_KEEPER_BENEFIT,
+                           terms="Put the crew's names on the retrieval record."),
+}
+_BARTER_OFFER = Counteroffer(condition="transfer_cable", benefit=_KEEPER_BENEFIT,
+                            terms="Hand over the diagnostic cable for the crew's repair.")
 
 
 class GameplayController:
@@ -115,6 +148,8 @@ class GameplayController:
             return _finalize(state, pending, burn_choice=operation.burn)
         if isinstance(operation, ContinueCost):
             return _continue_cost(state, pending, operation, self)
+        if isinstance(operation, ChooseAdventure):
+            return _choose_adventure(state, pending, operation, self)
         if isinstance(operation, ChooseRecovery):
             return _choose_recovery(state, pending, operation, self)
         if isinstance(operation, ChooseSuffer):
@@ -139,6 +174,8 @@ class GameplayController:
 
         if proposal.required_modifier is not None:
             raise TurnRejected("Unsupported applicable roll modification")
+        if isinstance(proposal, (SecureAdvantage, Compel, CheckGear)):
+            return _start_adventure(state, operation.action_id, proposal, self)
         recovery = None
         if isinstance(proposal, Recover):
             site = state.recovery_site
@@ -185,10 +222,7 @@ class GameplayController:
         character = state.character
         stat = approach.approach if approach else "wits"
         base = recovery.proposal.stat_value(character) if recovery else getattr(character, stat)
-        roll = evaluate_momentum(
-            roll_action(base_value=base, adds=0, dice_source=self._dice_source),
-            character.momentum,
-        )
+        state, roll = ordinary_roll(state, base, self._dice_source)
         move_id = recovery.proposal.move_id if recovery else FACE_DANGER if approach else GATHER_INFORMATION
         if roll.burn_preview is None:
             investigation = _finalized_investigation(operation.action_id, roll, None, move_id, approach, recovery)
@@ -225,7 +259,11 @@ def _view(
         supply=state.character.conditions.supply, active_track=state.active_track,
         health=state.character.conditions.health, spirit=state.character.conditions.spirit,
         impacts=tuple(sorted(mark.impact for mark in state.character.conditions.impacts)),
-        owned_items=state.recovery_site.owned_items if state.recovery_site else (),
+        owned_items=(
+            *(state.recovery_site.owned_items if state.recovery_site else ()),
+            *((GEAR_ITEM,) if state.adventure_site and state.adventure_site.item == "owned" else ()),
+        ),
+        adventure_site=state.adventure_site, next_roll_add=state.next_roll_add,
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
@@ -263,12 +301,13 @@ def _pending_view(
 def _finalized_investigation(
     action_id: str, roll: MomentumRoll, burn_choice: bool | None,
     move_id: str, approach: FaceDanger | None, recovery: Recovery | None = None,
+    adventure: Adventure | None = None,
 ) -> Investigation:
     final = finalize_momentum_roll(roll, burn=burn_choice is True)
     return Investigation(
         action_id=action_id, stage="awaiting_consequence", roll=roll,
         burn_choice=burn_choice, final=final, obligation=obligation_for(final, move_id),
-        move_id=move_id, approach=approach, recovery=recovery,
+        move_id=move_id, approach=approach, recovery=recovery, adventure=adventure,
     )
 
 
@@ -276,12 +315,14 @@ def _finalize(
     state: CampaignState, pending: Investigation, *, burn_choice: bool
 ) -> tuple[CampaignState, TurnView]:
     investigation = _finalized_investigation(
-        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery
+        pending.action_id, pending.roll, burn_choice, pending.move_id, pending.approach, pending.recovery, pending.adventure
     )
     character = state.character.model_copy(update={"momentum": investigation.final.momentum})
     state = state.model_copy(update={"character": character})
     if investigation.recovery:
         return _advance_recovery(state, investigation)
+    if investigation.adventure:
+        return _advance_adventure(state, investigation)
     return _pending_view(state, investigation)
 
 
@@ -298,6 +339,7 @@ def _resolve_consequence(
 
     # These roles bind the adjudicator's proposal to the established fixture.
     required_roles, allowed_prices = {
+        "adventure_price": ({"adventure_setback"}, {"narrative", "suffer"}),
         "clue": ({"clue"}, {"none"}),
         "clue_and_complication": ({"clue", "complication"}, {"none", "suffer"}),
         "threat_and_price": ({"threat"}, {"narrative", "suffer"}),
@@ -307,7 +349,7 @@ def _resolve_consequence(
         "recovery_price": ({"recovery_miss"}, {"narrative", "suffer"}),
         "hearten_recovery": ({"hearten_complication"}, {"suffer"}),
         "resupply_recovery": ({"supply_obstacle"}, {"narrative", "suffer"}),
-    }[pending.obligation]
+    }.get(pending.obligation, (set(), set()))
     if len(ids) != len(required_roles) or {facts[fact_id].role for fact_id in ids} != required_roles:
         raise TurnRejected("Proposed facts do not satisfy the pending outcome")
     if operation.price not in allowed_prices:
@@ -316,7 +358,14 @@ def _resolve_consequence(
         raise TurnRejected("Proposed obligation does not match the stored outcome")
 
     cost = operation.cost
-    if pending.recovery:
+    if pending.adventure:
+        target = pending.adventure.proposal.target_fact_id
+        setback = (_PREPARATIONS[target][1] if pending.move_id == SECURE_ADVANTAGE
+                   else _ADVENTURE_SETBACKS[pending.move_id])
+        if (pending.obligation != "adventure_price" or operation.effect is not None
+            or operation.target_fact_id != target or ids != {setback}):
+            raise TurnRejected("Propose the recorded setback and a fitting contextual price")
+    elif pending.recovery:
         proposal = pending.recovery.proposal
         expected_fact = {
             "recovery_price": _RECOVERY_MISS_FACTS[proposal.move_id],
@@ -389,6 +438,7 @@ def _complete(
         and recovery.benefit is None):
         state, pending = _award_recovery(state, pending)
     reward = {
+        "adventure_hit": 0, "adventure_price": 0,
         "clue": 2, "clue_and_complication": 1, "access": 1,
         "access_and_suffer": 0, "threat_and_price": 0, "access_setback_and_price": 0,
         "heal_recovery": 0, "hearten_recovery": 0, "resupply_recovery": 0, "recovery_price": 0,
@@ -606,11 +656,10 @@ def _roll_suffer(
 ) -> tuple[CampaignState, TurnView]:
     child = pending.suffer
     character = state.character
-    base = max(character.conditions.value(child.meter), getattr(character, child.stat))
-    roll = evaluate_momentum(
-        roll_action(base_value=base, dice_source=engine._dice_source), character.momentum
-    )
-    pending = pending.model_copy(update={"suffer": child.model_copy(update={"roll": roll})})
+    meter = character.conditions.value(child.meter)
+    base = max(meter, getattr(character, child.stat))
+    state, roll = ordinary_roll(state, base, engine._dice_source)
+    pending = pending.model_copy(update={"suffer": child.model_copy(update={"roll": roll, "roll_time_meter": meter})})
     if roll.burn_preview is not None:
         return _offer_suffer(state, pending, "burn", ("burn", "decline_burn"), fact_ids)
     return _resolve_suffer_roll(state, pending, False, fact_ids)
@@ -761,6 +810,160 @@ def _choose_suffer(
         case "roll_table":
             return _suffer_table(state, pending, engine)
     raise TurnRejected("Unsupported Endure choice")
+
+
+def _start_adventure(
+    state: CampaignState, action_id: str, proposal: AdventureProposal, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    site = state.adventure_site
+    if isinstance(proposal, SecureAdvantage):
+        target, move = proposal.target_fact_id, SECURE_ADVANTAGE
+        if target not in _PREPARATIONS:
+            raise TurnRejected("Preparation requires a supported proactive opportunity")
+    else:
+        target, move = _ADVENTURE_TARGETS[proposal.kind]
+    if site is None or proposal.target_fact_id != target or target not in state.known_fact_ids:
+        raise TurnRejected("The adventure move requires its known fixture target")
+    supply = None
+    if isinstance(proposal, SecureAdvantage):
+        if getattr(site, _PREPARATIONS[target][0]) != "untried":
+            raise TurnRejected("The preparation opportunity has already resolved")
+        base = getattr(state.character, proposal.approach)
+    elif isinstance(proposal, Compel):
+        if (site.keeper != "unasked" or proposal.request_id != "staff_entrance"
+            or proposal.leverage_fact_id != "crew_credit" or "crew_credit" not in state.known_fact_ids):
+            raise TurnRejected("Compel requires an uncertain request and credible leverage with the keeper")
+        if (proposal.approach == "barter" and site.item != "owned") or proposal.approach == "incite":
+            raise TurnRejected("The keeper has no reason to accept that approach in this situation")
+        base = getattr(state.character, proposal.stat)
+    else:
+        if proposal.item_id != GEAR_ITEM or site.item != "unknown":
+            raise TurnRejected("Check Your Gear requires a plausible item of uncertain ownership")
+        if proposal.progress_track_id is not None and state.payment_track(proposal.progress_track_id) is None:
+            raise TurnRejected("Gear cost route requires a relevant progress track")
+        supply = base = state.character.conditions.supply
+
+    adventure = Adventure(proposal=proposal, roll_time_supply=supply)
+    state, roll = ordinary_roll(state, base, engine._dice_source)
+    if roll.burn_preview:
+        return _pending_view(state, Investigation(
+            action_id=action_id, move_id=move, stage="awaiting_burn", roll=roll, adventure=adventure,
+        ))
+    return _advance_adventure(state, _finalized_investigation(
+        action_id, roll, None, move, None, adventure=adventure,
+    ))
+
+
+def _adventure_effect(
+    state: CampaignState, pending: Investigation, *, momentum: int = 0, earn_add: bool = False,
+    **changes: object,
+) -> tuple[CampaignState, Investigation]:
+    source = NextRollAdd(pending.action_id, state.revision) if earn_add else None
+    character = state.character.model_copy(update={"momentum": state.character.momentum.gain(momentum).momentum})
+    state = state.model_copy(update={"character": character, "next_roll_add": source or state.next_roll_add})
+    adventure = pending.adventure.model_copy(update={
+        **changes, "momentum": character.momentum, "earned_add": source,
+    })
+    return state, pending.model_copy(update={"adventure": adventure})
+
+
+def _advance_adventure(
+    state: CampaignState, pending: Investigation,
+) -> tuple[CampaignState, TurnView]:
+    site = state.adventure_site
+    outcome = pending.final.outcome
+    hit = outcome != "miss"
+    strong = outcome == "strong_hit"
+    proposal = pending.adventure.proposal
+    if isinstance(proposal, SecureAdvantage):
+        field, _, effect = _PREPARATIONS[proposal.target_fact_id]
+        site = site.model_copy(update={field: "secured" if hit else "failed"})
+        state = state.model_copy(update={"adventure_site": site})
+        if not hit:
+            return _pending_view(state, pending)
+        state, pending = _adventure_effect(
+            state, pending, momentum=2 if strong else 0, earn_add=strong,
+            effect=effect,
+            choices=() if strong else ("momentum", "next_roll_add"),
+        )
+    elif isinstance(proposal, Compel):
+        if not hit:
+            state = state.model_copy(update={"adventure_site": site.model_copy(update={"keeper": "refused"})})
+            return _pending_view(state, pending)
+        offer = None if strong else _BARTER_OFFER if proposal.approach == "barter" else _COUNTEROFFERS[proposal.stat]
+        if strong:
+            if proposal.approach == "barter":
+                site = site.model_copy(update={"item": "with_keeper"})
+            state = state.model_copy(update={"adventure_site": site.model_copy(update={"keeper": "authorized"})})
+        state, pending = _adventure_effect(
+            state, pending, momentum=1, effect=_KEEPER_BENEFIT if strong else None,
+            counteroffer=offer, choices=() if strong else ("accept", "decline"),
+        )
+    else:
+        site = site.model_copy(update={"item": "owned" if hit else "absent"})
+        state = state.model_copy(update={"adventure_site": site})
+        if not hit:
+            return _pending_view(state, pending)
+        state, pending = _adventure_effect(
+            state, pending, momentum=1 if strong else 0, effect="You find the diagnostic cable in your pouch.",
+            choices=() if strong else ("sacrifice_resources", "lose_momentum"),
+        )
+    if strong:
+        return _complete(state, pending)
+    return _pending_view(state, pending.model_copy(update={"stage": "awaiting_adventure"}))
+
+
+def _choose_adventure(
+    state: CampaignState, pending: Investigation, operation: ChooseAdventure, engine: GameplayController,
+) -> tuple[CampaignState, TurnView]:
+    adventure = pending.adventure
+    choice = operation.choice
+    if pending.stage != "awaiting_adventure" or adventure is None or choice not in adventure.choices:
+        raise TurnRejected("Choose a recorded adventure option")
+    adventure = adventure.model_copy(update={"choices": (), "selected": choice})
+    pending = pending.model_copy(update={"adventure": adventure, "stage": "awaiting_consequence"})
+    if pending.move_id == SECURE_ADVANTAGE:
+        return _complete(*_adventure_effect(
+            state, pending, momentum=2 if choice == "momentum" else 0, earn_add=choice == "next_roll_add",
+        ))
+    if pending.move_id == COMPEL:
+        site = state.adventure_site
+        offer = adventure.counteroffer
+        if choice == "decline":
+            site = site.model_copy(update={"keeper": "declined"})
+            effect = "You decline the keeper's condition. The entrance remains closed."
+        elif offer.condition == "inspect_conduit":
+            site = site.model_copy(update={"keeper": "condition_pending"})
+            state = state.model_copy(update={"adventure_site": site})
+            return _pending_view(state, pending.model_copy(update={
+                "stage": "unsupported", "unsupported_reason": offer.terms,
+            }))
+        else:
+            update = {"keeper": "authorized"}
+            if offer.condition == "transfer_cable":
+                if site.item != "owned":
+                    raise TurnRejected("The agreed item is not available for transfer")
+                update["item"] = "with_keeper"
+            site = site.model_copy(update=update)
+            effect = (f"You hand over the diagnostic cable. {offer.benefit}" if offer.condition == "transfer_cable"
+                      else f"You add the crew's names to the retrieval record. {offer.benefit}")
+        state = state.model_copy(update={"adventure_site": site})
+        return _complete(state, pending.model_copy(update={"adventure": adventure.model_copy(update={"effect": effect})}))
+
+    proposal = adventure.proposal
+    move = LOSE_MOMENTUM if choice == "lose_momentum" else SACRIFICE_RESOURCES
+    if move == LOSE_MOMENTUM:
+        adventure = adventure.model_copy(update={
+            "effect": "The cable is tangled in the pouch straps. Freeing it delays you.",
+        })
+        pending = pending.model_copy(update={"adventure": adventure})
+    cost = SufferCost(
+        move_id=move, amount=2 if move == LOSE_MOMENTUM else 1,
+        progress_track_id=proposal.progress_track_id if move == LOSE_MOMENTUM else None,
+    )
+    return _start_cost(
+        state, pending, cost, (), engine, step_id=f"{pending.action_id}/cost", source_id=CHECK_GEAR,
+    )
 
 
 def _advance_recovery(
