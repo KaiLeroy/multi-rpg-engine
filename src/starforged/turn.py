@@ -18,7 +18,7 @@ from .rules.momentum import (
 from .rules.progress import ProgressChange, ProgressRollResult, ProgressTrack, Rank
 from .rules.tech import TECH_START
 from .world import (
-    AskWorld, GenerateScene, Interact, Travel, WorldDelta, WorldMove, WorldObserve,
+    AskWorld, Deal, GenerateScene, Interact, Travel, WorldPlan, WorldDelta, WorldMove, WorldObserve,
     WorldQuest, WorldResolution, WorldState, WorldView, eligible_tech,
 )
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, SufferTableResult
@@ -429,7 +429,7 @@ class InterpretWorldOracle(Operation):
     interpretation: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
 
 
-type WorldEffect = Literal["prepare", "discover", "agree", "counteroffer", "stabilize", "setback"]
+type WorldEffect = Literal["prepare", "discover", "agree", "counteroffer", "stabilize", "setback", "contextual"]
 
 
 class ResolveWorldMove(Operation):
@@ -437,13 +437,15 @@ class ResolveWorldMove(Operation):
     target_id: Identifier
     effect: WorldEffect
     cost: SufferCost | None = None
+    plan: WorldPlan | None = None
+    deal: Deal | None = None
 
 
 class StartAction(Operation):
     kind: Literal["start"] = "start"
     proposal: Annotated[Observe | Investigate | FaceDanger | Recover | SwearVow | QuestInteraction
                         | ReachMilestone | FulfillVow | ForsakeVow | FaceThreshold | SecureAdvantage | Compel | CheckGear | GenerateScene | Interact | Travel
-                        | WorldMove | WorldObserve | AskWorld | WorldQuest, Field(discriminator="kind")]
+                        | WorldMove | WorldObserve | AskWorld | WorldQuest | WorldPlan, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -663,9 +665,9 @@ class Investigation(TurnRecord):
         if self.roll.tech_add is not None:
             if self.world_move:
                 proposal = self.world_move.proposal
-                eligible = (proposal.move_id == SECURE_ADVANTAGE and proposal.intent == "configure"
-                            and proposal.target_id == self.roll.tech_add.target_id
-                            and proposal.approach == "wits")
+                eligible = (proposal.move_id == SECURE_ADVANTAGE
+                            and (proposal.method or proposal.intent) == self.roll.tech_add.method
+                            and proposal.target_id == self.roll.tech_add.target_id)
             else:
                 proposal = self.adventure.proposal if self.adventure else None
                 eligible = (isinstance(proposal, SecureAdvantage) and proposal.is_tech_context

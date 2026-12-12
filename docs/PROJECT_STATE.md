@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-12 | Phase: SF-016 implementation pending review | Proposed next task: live provider integration and browser gameplay.
+Date: 2026-12-12 | Phase: SF-017 implementation pending review | Next gate: user-configured live playtest.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -75,3 +75,10 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - An actual v8 fixture with a pending Tech choice and spent preparation resumed on v9 with the original dice and byte-identical receipts. Legacy fixture saves retain their existing path. General campaign migration, named rollback UX, and browser gameplay are outside the current implementation.
 - The world slice intentionally limits electronic action to eligible configurations, unsupported severe consequences that need an unestablished objective stay pending, and live intent interpretation, creative generation quality, and semantic plausibility are unverified. The next milestone should compare live generation across equivalent and contrasting scenes, test unexpected intents, and collect gameplay feedback before expanding mechanics.
 - SF-016 passed 771 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The review PR records the Linux and Windows CI matrix, launcher and cache checks.
+
+- The central design chat accepted SF-016 as a bounded scripted prototype. PR #16 merged at `8b26ae4` after the 771-test baseline and successful matrix run. [SF-016 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48944040283)
+- SF-017 coordinates domain operations, provider/session orchestration, then browser and evaluation. Grounded plans express transfers, fittings, property changes, discovery and NPC testimony or access commitments. Dynamic oracle slots and carried-kit gear candidates are constrained by canonical state. Existing move resolution and choice handlers retain authority.
+- One configurable OpenAI-compatible HTTP adapter is available beside offline scripted play. Initial scene and new rooms generate independently of intent. Narrative and input recovery use the mechanical journal. The first browser surface supports named saves, free text, choices, journal and inspection.
+- Valid v3–v9 saves open additively on schema v10. An actual SF-016 pending Tech choice resumed with no new dice and unchanged previous receipts. Backup and restore preserved browser history and the next decision. No dependency upgrades.
+- Headless Chromium exercised startup, form input, rendered journal and resume after reload. Two complete browser API routes used the production transport against a local fake service. Real-provider acceptance remains open. The next step is a user-configured playthrough with repeated context and interaction probes. Defer more mechanics until observed blockers warrant them.
+- SF-017 passed 780 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable uv sync and offline pytest. The draft PR records the Windows and Linux CI, installer and source-cache results.

@@ -11,5 +11,5 @@ TECH_START = "starforged/assets/path/tech/abilities/0"
 class TechAdd:
     ability_id: Literal["starforged/assets/path/tech/abilities/0"]
     target_id: str
-    method: Literal["configure"]
+    method: Literal["configure", "optimize", "hack", "disrupt"]
     amount: Literal[1, 2]

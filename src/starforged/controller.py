@@ -15,11 +15,11 @@ from .rules.reference import ReferenceRepository
 from .rules.oracle import resolve_yes_no, roll_core_oracle, roll_percentile
 from .world import (
     AskWorld, GenerateScene, Interact, OracleCheckpoint, Travel, WorldMove, WorldObserve,
-    WorldQuest, WorldResolution,
+    WorldPlan, WorldQuest, WorldResolution,
 )
 from .world_engine import (
-    accessible, authorize_move, gear_result, generate, interact, observe, outcome_effect,
-    project, property_change, travel,
+    accessible, apply_plan, authorize_move, gear_result, generate, interact, observe, outcome_effect,
+    evidence, project, property_change, travel,
 )
 from .rules.suffer_table import ENDURE_HARM, ENDURE_STRESS, draw_suffer_table
 from .rules.momentum import MomentumRoll, NextRollAdd, finalize_momentum_roll
@@ -197,7 +197,7 @@ class GameplayController:
             if isinstance(proposal, WorldMove):
                 return _start_world_move(state, operation.action_id, proposal, self)
             return _start_world_interaction(state, operation)
-        if isinstance(proposal, (WorldQuest, WorldMove, WorldObserve, Travel, Interact, AskWorld, GenerateScene)):
+        if isinstance(proposal, (WorldQuest, WorldMove, WorldObserve, Travel, Interact, AskWorld, GenerateScene, WorldPlan)):
             raise TurnRejected("This save uses the legacy fixture interface")
         if isinstance(proposal, FaceThreshold):
             return _threshold_view(*start_direct(state, operation.action_id, proposal, self._dice_source))
@@ -889,12 +889,30 @@ def _start_world_interaction(state: CampaignState, operation: StartAction) -> tu
             world = travel(world, proposal, action_id)
         case Interact():
             world = interact(world, proposal, action_id)
+        case WorldPlan():
+            world = apply_plan(world, proposal, action_id)
         case AskWorld():
+            if proposal.question is not None:
+                candidate = proposal.question
+                target = world.get(candidate.target_id)
+                if (target is None or target.hidden or not accessible(world, target)
+                    or not candidate.property_key.startswith("detail_")
+                    or target.value(candidate.property_key) is not None
+                    or not any(item.entity_id == target.entity_id for item in world.observations)
+                    or any(other.question_id == candidate.question_id or (
+                        other.target_id == candidate.target_id and (
+                            other.property_key == candidate.property_key
+                            or "".join(ch for ch in other.prompt.casefold() if ch.isalnum())
+                            == "".join(ch for ch in candidate.prompt.casefold() if ch.isalnum())
+                        )
+                    ) for other in world.questions)):
+                    raise TurnRejected("The requested detail is unavailable or already established")
+                world = world.model_copy(update={"questions": (*world.questions, candidate)})
             question = next((question for question in world.questions if question.question_id == proposal.question_id), None)
             if question is None or question.question_id in world.resolved_questions:
                 raise TurnRejected("The oracle requires an unresolved question")
             target = world.get(question.target_id)
-            if target.hidden or not accessible(world, target):
+            if target is None or target.hidden or not accessible(world, target):
                 raise TurnRejected("This question is unavailable here")
             oracle_id = question.table_id or f"starforged/oracles/moves/ask_the_oracle/{question.odds.value}"
             world = world.model_copy(update={"oracle": OracleCheckpoint(
@@ -990,6 +1008,17 @@ def _advance_world_roll(state: CampaignState, pending: Investigation) -> tuple[C
     return _world_choice(state, pending, ("sacrifice_resources", "lose_momentum"))
 
 
+def _world_scope(world, move: WorldResolution) -> set[str]:
+    proposal = move.proposal
+    scope = {proposal.target_id, *(ground.entity_id for ground in proposal.grounds)}
+    if proposal.means_id:
+        scope.add(proposal.means_id)
+    target = world.get(proposal.target_id)
+    if target and target.linked_to and not world.get(target.linked_to).hidden:
+        scope.add(target.linked_to)
+    return scope
+
+
 def _resolve_world_move(
     state: CampaignState, pending: Investigation, operation: ResolveWorldMove, engine: GameplayController,
 ) -> tuple[CampaignState, TurnView]:
@@ -1002,8 +1031,15 @@ def _resolve_world_move(
         SECURE_ADVANTAGE: "prepare", COMPEL: "agree" if outcome == "strong_hit" else "counteroffer",
         GATHER_INFORMATION: "discover", FACE_DANGER: "stabilize",
     }[pending.move_id]
-    if operation.effect != expected:
+    contextual = operation.effect == "contextual"
+    if (not contextual and (operation.effect != expected or operation.plan or operation.deal)
+        or (contextual and (move.proposal.method is None or pending.move_id == CHECK_GEAR))):
         raise TurnRejected("Proposed effect does not match the stored outcome")
+    if contextual:
+        wants_deal = pending.move_id == COMPEL and outcome == "weak_hit"
+        if (wants_deal != (operation.deal is not None)
+            or wants_deal == (operation.plan is not None)):
+            raise TurnRejected("The context requires exactly its authorized plan or counteroffer")
     cost = operation.cost
     required_cost = outcome == "weak_hit" and pending.move_id == FACE_DANGER
     if (required_cost and (cost is None or cost.amount != 1)
@@ -1012,7 +1048,29 @@ def _resolve_world_move(
         )) or (cost.progress_track_id and state.payment_track(cost.progress_track_id) is None)))):
         raise TurnRejected("Cost is not authorized by this outcome")
     world = state.world
-    if pending.move_id != CHECK_GEAR:
+    if contextual:
+        scope = _world_scope(world, move)
+        if operation.plan:
+            if not miss:
+                permitted = {
+                    SECURE_ADVANTAGE: {"attach", "change_property"},
+                    FACE_DANGER: {"change_property", "transfer", "attach"},
+                    COMPEL: {"transfer", "change_property", "commit_access"},
+                    GATHER_INFORMATION: {"reveal"},
+                }[pending.move_id]
+                if not all(step.kind in permitted for step in operation.plan.steps):
+                    raise TurnRejected("That effect is not supported by the accepted move")
+            world = apply_plan(world, operation.plan, pending.action_id, scope=scope,
+                               outcome="miss" if miss else "hit", allow_commitment=pending.move_id == COMPEL)
+            if not miss:
+                world = evidence(world, move.proposal.target_id)
+        else:
+            deal = operation.deal
+            if deal.demand is None or deal.benefit is None:
+                raise TurnRejected("A contextual counteroffer needs a feasible demand and benefit")
+            candidate = apply_plan(world, deal.demand, pending.action_id, scope=scope)
+            apply_plan(candidate, deal.benefit, pending.action_id, scope=scope, outcome="hit", allow_commitment=True)
+    elif pending.move_id != CHECK_GEAR:
         world = outcome_effect(world, move.proposal, operation.effect, pending.action_id)
     complication = None
     if pending.move_id == CHECK_GEAR:
@@ -1029,7 +1087,10 @@ def _resolve_world_move(
     if not miss and pending.move_id == COMPEL:
         state, pending = _world_reward(state, pending, momentum=1)
         if outcome == "weak_hit":
-            move = move.model_copy(update={"counteroffer": "Acknowledge the station crew before access is granted."})
+            move = move.model_copy(update={
+                "counteroffer": operation.deal.terms if operation.deal else "Acknowledge the station crew before access is granted.",
+                "deal": operation.deal,
+            })
             return _world_choice(state, pending.model_copy(update={"world_move": move}), ("accept", "decline"))
     if cost is None:
         return _complete(state, pending)
@@ -1055,9 +1116,15 @@ def _choose_world(
                                         earn_add=choice == "next_roll_add"))
     if pending.move_id == COMPEL:
         if choice == "accept":
-            world = property_change(state.world, state.world.get(move.proposal.target_id),
-                                    "crew_acknowledged", True, pending.action_id)
-            world = outcome_effect(world, move.proposal, "agree", pending.action_id)
+            if move.deal:
+                scope = _world_scope(state.world, move)
+                world = apply_plan(state.world, move.deal.demand, pending.action_id, scope=scope)
+                world = apply_plan(world, move.deal.benefit, pending.action_id, scope=scope, outcome="hit", allow_commitment=True)
+                world = evidence(world, move.proposal.target_id)
+            else:
+                world = property_change(state.world, state.world.get(move.proposal.target_id),
+                                        "crew_acknowledged", True, pending.action_id)
+                world = outcome_effect(world, move.proposal, "agree", pending.action_id)
             state = state.model_copy(update={"world": world})
         return _complete(state, pending)
     cost = SufferCost(move_id=LOSE_MOMENTUM if choice == "lose_momentum" else SACRIFICE_RESOURCES,

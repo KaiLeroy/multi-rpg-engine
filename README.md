@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-016 uses SQLite schema v9. Valid SF-010 v3 through SF-015 v8 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
+SF-017 uses SQLite schema v10. Valid SF-010 v3 through SF-016 v9 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -294,3 +294,42 @@ With access to the campaign store in a developer shell, use `CampaignStore(Path(
 Canonical entities use shared containment, access links, and compositional factual properties. Generation gets location purpose, occupants, history, technology and conditions, plus a bounded recent-observation summary and available core-oracle interpretations. It receives no current player intent. The scripted generator commits baseline facts before later actions and promotes an already described incidental object only when it first needs an identity in gameplay.
 
 Automated transcripts cover distinct technical and negotiated routes. Paired save tests exercise different intentions against the same baseline, access affected by established properties, and a legitimate state change that enables a retry. These are deterministic checks of structural consistency and gameplay effect. Semantic plausibility, varied live generation, and unexpected player intents remain playtest questions. The developer API has no unrestricted language model, combat, generic NPC simulation, or browser gameplay. The world slice leaves unhandled follow-up objectives and unsupported severe outcomes explicit. Older fixtures retain their previously verified branches.
+
+
+## Play The Silent Station
+
+Double-click `Launch.bat` on Windows, or use the documented locked local startup on Linux and open `http://127.0.0.1:8765/play`. The launcher still waits for the backend health check. The health screen remains at `/`.
+
+Use **Start or resume** with a campaign name. A different name creates a separate SQLite file under `saves/`, or under `STARFORGED_SAVE_DIR` when configured. Return with the same name to resume. The journal, character, vows, known equipment and location are visible alongside the action box. Expand **Roll and checkpoint details** to inspect saved dice and changes. When a voluntary decision appears, select it. The session handles required consequences and oracle interpretation automatically.
+
+**Offline scripted mode** is the default and requires no account or network call for play after setup. Try “Look around”, “I swear to recover the research”, or “Walk into the laboratory”. It recognizes a bounded phrase set. A failed interpretation can be rephrased.
+
+**Configured live mode** uses one server-side model. Set the following environment variables before starting the service.
+
+| Setting | Meaning |
+| --- | --- |
+| `STARFORGED_AI_MODE=live` | Select the configured HTTP adapter |
+| `STARFORGED_AI_BASE_URL` | Provider API prefix, for example a local OpenAI-compatible server ending in `/v1`. The adapter appends `/chat/completions`. |
+| `STARFORGED_AI_MODEL` | Exact model ID from the selected provider |
+| `STARFORGED_AI_TOKEN` | Optional server-side bearer token, required only by providers that need it |
+| `STARFORGED_AI_TIMEOUT` | Request timeout in seconds, default 20 |
+| `STARFORGED_AI_OUTPUT_TOKENS` | Completion budget per request, default 2400 |
+| `STARFORGED_AI_CONTEXT_CHARS` | Maximum relevant context characters per request, default 50000 |
+| `STARFORGED_AI_RESPONSE_FORMAT` | `json_object` by default. Use `json_schema` when the provider supports the supplied schema, or `none` to omit the wire option while retaining local validation. |
+
+Configure these in the shell that launches the service. A Windows PowerShell user can set `$env:STARFORGED_AI_MODE = "live"` and the other variables the same way, then run `.\Launch.bat` from that shell. Keep tokens in local environment or secret management. They are absent from browser requests, saves, and application logging. Only HTTPS or loopback HTTP is allowed, and redirect following is disabled. The browser's “configured” label checks settings locally. It does not probe connectivity. The first action can make generation, adjudication and narration calls. Consequences and repair attempts can add calls. Provider usage and cost depend on the chosen service. Sanitized server logs record phase, latency and token totals when the provider reports them.
+
+The adapter requires compatible `messages`, `max_completion_tokens`, and a complete chat completion choice. Providers differ in support for schema and token fields. Compatibility was exercised over loopback HTTP with a fake provider. API authentication, real-provider quality and pricing require separate user validation. The implementation uses the standard library HTTP client and keeps the existing dependency lock. [Chat Completions request fields](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/completion_create_params.py)
+
+### Recovery and API
+
+- `GET /api/play/config` returns the selected mode and configuration readiness. `POST /api/play/{campaign}/start` opens or initializes a named campaign. `GET /api/play/{campaign}` shows the current player projection and recent journal.
+- `POST /api/play/{campaign}/input` takes `input_id`, `expected_revision`, and `text`. The server reserves the input and records each generation, move, oracle and consequence checkpoint separately. Replay exposes the original committed result alongside the current view. Conflicting IDs and stale revisions are rejected.
+- `POST /api/play/{campaign}/retry/{input_id}` resumes an interrupted input. The browser also offers **Set aside input** to release the input while preserving accepted checkpoints. **Retry narration** uses the committed player projection and leaves dice and mechanical state alone.
+- Each provider response is locally validated. Schema/truncation failures get one repair request, and a rejected contextual consequence gets one bounded correction attempt at the same committed roll. There is no automatic mode or model fallback. The file backup and restore procedure above includes the browser journal.
+
+### Playtest the experiment
+
+To run optional live probes after selecting a provider and reviewing its charges, use `uv run --no-sync python scripts/evaluate_live.py --allow-provider-calls --output logs/sf017-live.json` with an existing local `logs/` directory. The harness samples equivalent and contrasting location contexts and tries fixed unseen intents. Review contextual plausibility, functional variety, and whether the resulting objects and properties change actual choices. Complete a human oath-to-ending run, retry an interrupted action, revisit a changed place, and inspect one unexpected action with the same rubric.
+
+Scenario anchors preserve the supported routes. Optional model-generated details use constrained property vocabulary and are generated separately from the player's intent. Scope checks and exact-value redaction protect known boundaries, while model prose may still paraphrase secrets or make inaccurate claims. Prose has no authority over world state. Unsupported severe outcomes, broader recovery paths in the generalized world, semantic contradiction and novelty judgments, and advanced campaign management remain open. No real external model or live human playtest has been verified in this milestone.

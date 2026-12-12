@@ -90,23 +90,32 @@ def generate_station(context: GenerationContext) -> GenerateScene:
     if purpose == "arrival" and context.place.value("condition") == "standby":
         entities = (item("berth_console", location, "Berth console",
                          "A live diagnostic panel controls the dock's service connection.",
-                         electronic=True, energized=True, powered=False, readable=True),)
+                         electronic=True, energized=True, powered=False, readable=True,
+                         socket="service_jack"),
+                    item("repair_pouch", location, "Repair pouch", "A portable station pouch for small repair supplies.",
+                         portable=True, gear_class="repair"),)
         incidental = (Incidental(entity=item(
             "dock_brace", location, "Packing brace", "A rigid shipping brace lies beside an empty rack.",
             portable=True, rigid=True, material="composite",
-        )),)
+        )), Incidental(entity=item(
+            "dock_jumper", location, "Service jumper", "A conductive jumper fits standard service jacks.",
+            portable=True, conductive=True, fitting="service_jack",
+        )))
     elif purpose == "research" and context.place.value("technology") == "isolated electronics":
         entities = (
             item("lab_console", location, "Lab console", "The live console links to the archive hatch.",
                  electronic=True, energized=True, powered=False, readable=True, serviceable=True,
-                 damaged=False).model_copy(update={"linked_to": "archive_hatch"}),
+                 damaged=False, shielded=False, shieldable=True, socket="lab_hood").model_copy(update={"linked_to": "archive_hatch"}),
             item("isolated_console", location, "Isolated console", "A similar console is disconnected at its feed.",
-                 electronic=True, energized=False, powered=False, readable=True),
+                 electronic=True, energized=False, powered=False, readable=True, socket="test_fixture"),
         )
         incidental = (Incidental(entity=item(
             "spare_fuse", location, "Spare fuse", "A labeled replacement fuse rests beside the diagnostic bench.",
             portable=True, spare_fuse=True, material="conductive",
-        )),)
+        )), Incidental(entity=item(
+            "blackout_hood", location, "Blackout hood", "An opaque hood is shaped to fit the live console.",
+            portable=True, opaque=True, fitting="lab_hood",
+        )))
     elif purpose == "maintenance" and any(npc.value("needs_material") == "conductive" for npc in context.occupants):
         entities = (item("diagnostics", location, "Beacon tester", "A fixed tester displays the outgoing signal.",
                          readable=True, electronic=True, energized=True, powered=True),
@@ -125,7 +134,7 @@ def generate_station(context: GenerationContext) -> GenerateScene:
 def propose_station(text: str, view: WorldView) -> WorldProposal | None:
     """A deliberately small mock phrase map, separate from world and move rules."""
     text = text.strip().casefold().rstrip(".!?")
-    if text in {"look", "look around", "survey the room"}:
+    if text in {"look", "look around", "survey the room", "what can i see", "inspect my surroundings"}:
         return WorldObserve()
     quests = {
         "i swear to recover the research": WorldQuest(intent="swear"),
@@ -140,6 +149,7 @@ def propose_station(text: str, view: WorldView) -> WorldProposal | None:
     if text in quests:
         return quests[text]
     actions = {
+        "head to the lab": Travel(access_id="dock_walk", destination_id="lab"),
         "walk into the laboratory": Travel(access_id="dock_walk", destination_id="lab"),
         "return to the dock": Travel(access_id="dock_walk", destination_id="dock"),
         "take the catwalk to the service bay": Travel(access_id="service_catwalk", destination_id="service"),

@@ -20,7 +20,8 @@ def ordinary_roll(
         eligible = preparation is not None and preparation.is_tech_context
     tech = (
         TechAdd(TECH_START, preparation.target_id if isinstance(preparation, WorldMove)
-                else preparation.target_fact_id, "configure", 1)
+                else preparation.target_fact_id, preparation.method or "configure"
+                if isinstance(preparation, WorldMove) else "configure", 1)
         if eligible and state.character.has_tech else None
     )
     roll = evaluate_momentum(

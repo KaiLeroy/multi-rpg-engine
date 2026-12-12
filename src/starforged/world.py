@@ -245,18 +245,95 @@ class Interact(WorldRecord):
         return self
 
 
+class Ground(WorldRecord):
+    entity_id: EntityId
+    property_key: EntityId
+    expected: Value
+
+
+class Transfer(WorldRecord):
+    kind: Literal["transfer"] = "transfer"
+    target_id: EntityId
+    from_holder: EntityId
+    to_holder: EntityId
+
+
+class Attach(WorldRecord):
+    kind: Literal["attach"] = "attach"
+    target_id: EntityId
+    host_id: EntityId
+
+
+class ChangeProperty(WorldRecord):
+    kind: Literal["change_property"] = "change_property"
+    target_id: EntityId
+    property_key: Literal["open", "powered", "damaged", "shielded", "stabilized"]
+    expected: bool
+    value: bool
+
+
+class Reveal(WorldRecord):
+    kind: Literal["reveal"] = "reveal"
+    source_id: EntityId
+
+
+class RecordClaim(WorldRecord):
+    kind: Literal["record_claim"] = "record_claim"
+    speaker_id: EntityId
+    statement: Text
+
+
+class CommitAccess(WorldRecord):
+    kind: Literal["commit_access"] = "commit_access"
+    speaker_id: EntityId
+    access_id: EntityId
+
+
+type Transition = Annotated[
+    Transfer | Attach | ChangeProperty | Reveal | RecordClaim | CommitAccess, Field(discriminator="kind"),
+]
+
+
+class WorldPlan(WorldRecord):
+    kind: Literal["world_plan"] = "world_plan"
+    intent: Text
+    grounds: Annotated[tuple[Ground, ...], Field(min_length=1, max_length=6)]
+    steps: Annotated[tuple[Transition, ...], Field(min_length=1, max_length=3)]
+
+
+class Deal(WorldRecord):
+    terms: Text
+    demand: WorldPlan | None = None
+    benefit: WorldPlan | None = None
+
+
 class WorldMove(WorldRecord):
     kind: Literal["world_move"] = "world_move"
     move_id: WorldMoveId
     target_id: EntityId
     approach: Approach | None = None
-    intent: Literal["configure", "study", "request_access", "cross", "find_gear"]
+    intent: Text
+    method: Literal["configure", "optimize", "hack", "disrupt", "investigate", "bargain",
+                    "face_risk", "check_personal_gear"] | None = None
+    grounds: Annotated[tuple[Ground, ...], Field(max_length=6)] = ()
+    stakes: Text | None = None
     means_id: EntityId | None = None
+    gear_candidate: Entity | None = None
 
 
 class AskWorld(WorldRecord):
     kind: Literal["ask_world"] = "ask_world"
     question_id: EntityId
+    question: Question | None = None
+    reason: Text | None = None
+
+    @model_validator(mode="after")
+    def check_dynamic(self) -> "AskWorld":
+        if (self.question is None) != (self.reason is None) or (
+            self.question is not None and self.question.question_id != self.question_id
+        ):
+            raise ValueError("A new oracle question requires matching identity and grounds")
+        return self
 
 
 class WorldQuest(WorldRecord):
@@ -276,14 +353,15 @@ class Attempt(WorldRecord):
     context: tuple[Entity, ...]
 
 
-type WorldProposal = GenerateScene | WorldObserve | Travel | Interact | WorldMove | AskWorld | WorldQuest
+type WorldProposal = GenerateScene | WorldObserve | Travel | Interact | WorldMove | AskWorld | WorldQuest | WorldPlan
 
 
 def eligible_tech(world: WorldState, proposal: WorldMove) -> bool:
     target = world.get(proposal.target_id)
     return bool(
         proposal.move_id == "starforged/moves/adventure/secure_an_advantage"
-        and proposal.intent == "configure" and proposal.approach == "wits"
+        and ((proposal.method is None and proposal.intent == "configure")
+             or proposal.method in {"configure", "optimize", "hack", "disrupt"})
         and target and target.value("electronic") is True
     )
 
@@ -296,6 +374,7 @@ class WorldResolution(WorldRecord):
     selected: Literal["momentum", "next_roll_add", "accept", "decline",
                       "sacrifice_resources", "lose_momentum"] | None = None
     counteroffer: Text | None = None
+    deal: Deal | None = None
     consequence: Text | None = None
 
 
