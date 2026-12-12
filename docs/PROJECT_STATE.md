@@ -1,6 +1,6 @@
 # Ironsworn: Starforged Digital — Project State
 
-Date: 2026-12-11 | Phase: SF-012 implementation pending review | Proposed next task: vow-linked threshold consequences.
+Date: 2026-12-12 | Phase: SF-013 implementation pending review | Proposed next task: scenario-required adventure moves and a selected asset.
 
 ## Established direction
 - Persistent single-player text RPG with AI adjudication and official Starforged mechanics. Player agency, mechanical integrity, world persistence, minimal bookkeeping and complete playable increments are priorities.
@@ -54,4 +54,8 @@ See `docs/DESIGN.md` for full decisions and `docs/ROADMAP.md` for gates. When th
 - SF-012 extends the same controller through research and backup vows. Journal checkpoints retain the oath and progress rolls, milestone evidence, recommit dice, forsake consequences and quest legacy rewards. SQLite v5 opens v3 and v4 and upgrades on the first accepted write while retaining existing receipts.
 - SF-012 passed 649 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable sync and offline pytest. An actual SF-011 v4 database resumed a pending investigation with the original dice and byte-for-byte receipt, then upgraded to v5 on resolution. The pull request records the GitHub Actions matrix and launcher results.
 - The scripted route supports research recovery by terminal or sealed-hatch access. Connection and bond adds, a recursive quest chain, relationship resolution, and nested Endure Stress as a Forsake consequence are deferred. Recommitment can clear whole boxes, and a draw that reaches an incomplete box stays unresolved. The Endure Stress table's own required Forsake Your Vow remains pending. Successful completion does not clear invented or unmodeled burdens.
-- The next task targets Face Death, Face Desolation, Endure table Forsake Your Vow and actual vow-linked burden clearance. Then complete the adventure and asset dependencies needed by the scenario, before world, AI and UI integration.
+- The central design chat accepted SF-012 after reviewing the quest implementation, migration and tests and independently confirming the successful CI run. PR #12 merged at `7f5e807`. [SF-012 checks](https://github.com/KaiLeroy/multi-rpg-engine/actions/runs/48901289748)
+- SF-013 adds direct and Endure-triggered Face Death and Face Desolation, irreversible dead and lost states, separate extreme oaths and matching burden clearance, and the Endure Stress table’s compulsory Forsake on an actual vow. SQLite v6 opens v3–v5 saves and preserves old receipts on the first accepted write.
+- SF-013 passed 686 tests on each of Linux CPython 3.12.16, 3.13.18, 3.14.10 and 3.15.2 after locked non-editable sync and offline pytest. An actual SF-012 v5 save with a blocked nested Endure result resumed through Face Death on v6, preserving the original parent and nested rolls, cost records and byte-for-byte operation receipt. The pull request records the full CI matrix and Windows launcher results.
+- The severe timed rows, fear/compulsion, empty-meter cost gaps, unsupported relationship consequences, repeated burden linkage and further oath chains remain explicit limitations. The fixture covers two bounded emergency objectives. General quest scheduling and real campaign migration remain future work.
+- Next, implement the adventure moves and selected asset required by the scenario, then persistent world and AI/UI integration.

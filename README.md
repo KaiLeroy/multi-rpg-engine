@@ -201,7 +201,7 @@ A Face Danger consequence proposal names the recorded `obligation`, `target_fact
 
 For Lose Momentum, the proposal can authorize a different `alternate_move_id`, the fixture's `progress_track_id="research_vow"`, or both. If payment reaches the floor with a remainder, the committed view exposes `investigation.outstanding_cost` and `legal_cost_options`. Submit `ContinueCost` with the recorded `step_id` and one offered `CostOption`. The engine transfers the exact remainder to the selected suffer move or clears one full unit at the track's rank. Resource depletion marks Unprepared and recalculates momentum limits. Initial supply overflow, later losses while Unprepared, and unsupported suffer moves remain pending with paid and unpaid amounts inspectable. An alternate or progress payment settles the same debt as the original remainder. The historical steps are retained for provenance.
 
-SF-012 uses SQLite schema v5. Valid SF-010 v3 and SF-011 v4 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
+SF-013 uses SQLite schema v6. Valid SF-010 v3, SF-011 v4 and SF-012 v5 fixtures open directly and upgrade on the first accepted write after journal validation. SF-008 v1 and SF-009 v2 fixtures stay intact and require their original checkout. General campaign migration remains future work.
 
 ## Durable Endure Harm and Endure Stress
 
@@ -232,4 +232,20 @@ The quest uses the same Python controller and operation receipts as the research
 4. Read `view.quest.choices` and submit `ChooseQuest` with the same action ID and current revision. A weak hit can lead to a separate troublesome `backup_vow` with its own heart roll, or pay the reduced reward if declined. For the backup, `verify_backup` and `recover_backup` provide separate achievements. On a miss, recommit with fresh dice or forsake. `reconcile_checksum` changes the fiction before one further completion attempt. If the fixture has no further remedy, the vow can still be forsaken.
 5. `ForsakeVow` also starts an independent renunciation. A supported choice damages reputation with the lab crew. A selected Test Your Relationship follow-up stays pending. Check `view.vows`, `view.quests_legacy` and the committed views in `CampaignStore.history()` for vow status, ordered dice, decisions, rewards, and quests ticks and XP.
 
-An explicit first oath replaces the standalone compatibility track used by older progress-cost fixtures. Afterward, Lose Momentum targets the authoritative track of a named active vow. The limited fixture has too few distinct accomplishments for every rank to produce a hit. A further follow-up oath beyond the backup, a recommit roll that would erase a partial final box, and the Endure Stress table's compulsory Forsake Your Vow remain explicit unresolved obligations. Endure Stress as a Forsake consequence and threshold-bound burdens are deferred.
+An explicit first oath replaces the standalone compatibility track used by older progress-cost fixtures. Afterward, Lose Momentum targets the authoritative track of a named active vow. The limited fixture has too few distinct accomplishments for every rank to produce a hit. A further follow-up oath beyond the backup and a recommit roll that would erase a partial final box remain explicit unresolved obligations. Endure Stress as a Forsake consequence is deferred.
+
+
+### Thresholds and vow-linked burdens
+
+The Endure Harm and Endure Stress tables retain their exact percentile draws. On 1–10, read `view.threshold` and submit `ChooseThreshold(choice="roll")` on the same root action. Endure Stress 11–25 instead exposes `eligible_vows`. Submit `ChooseThreshold(choice="select_vow", vow_id=...)`, then use `ChooseQuest` to select the consequence. The lab crew reputation setback completes the interruption. A required relationship test or the absence of a relevant open vow leaves the recorded obligation pending. If a v5 save already committed one of these table results, the same continuation command works without rolling the table again.
+
+Direct threshold proposals use `StartAction` with `FaceThreshold(context=...)`. The test fixture must be initialized with the same `threshold_context`, one of `fatal_collapse`, `survivable_collapse` or `desolation_crisis`. The fatal collapse ends the character's story immediately. The other two use stored heart and offer `ChooseBurn` when eligible. Zero health or spirit alone does not establish a threshold.
+
+On a weak hit, read the vision and choose `sacrifice` or `swear` through `ChooseThreshold`. The oath is an independent heart roll with its own burn choice. An oath miss leaves an entry obstacle, which `QuestInteraction(interaction="clear_threshold_entry", ...)` can clear without awarding progress. The resolved oath links Doomed or Tormented to its own extreme vow and updates momentum limits. An already marked burden or an unsupported oath modifier leaves the oath branch pending.
+
+- **Doomed** uses `locate_relay`, `isolate_fault`, `obtain_relay_fuse` and `restore_relay` in order.
+- **Tormented** uses `locate_warning`, `verify_warning`, `establish_channel` and `broadcast_warning` in order.
+
+Use the linked vow ID for these scripted interactions and propose each meaningful accomplishment with `ReachMilestone`. Once its actual goal is established, `FulfillVow` clears that burden on a strong or weak hit, even while a weak-hit choice is pending. Forsaking, recommitting and unrelated fulfillment leave the burden in place.
+
+`view.character_status` distinguishes active, dead and lost. At a terminal ending, `view.ending` records the reason and `view.investigation` retains any interrupted parent and costs. The controller preserves paid costs and already committed benefits. Benefits still withheld at the ending remain unearned. Read the save or replay an existing operation receipt to inspect it. Severe injury timing, fear or compulsion, recursive suffer chains and general campaign migration remain deferred.
