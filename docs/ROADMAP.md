@@ -15,4 +15,4 @@ Implement one bounded task at a time. Each milestone is a gate, not a claim of c
 9. Packaging and polish: import/export, backups, migrations, privacy, error recovery, accessibility, attribution and distribution licensing. Gate: reliable install and resume, coverage/limitations documented.
 
 
-Current task: [SF-012 — Durable vows and quest completion](tasks/SF-012.md). After acceptance, implement the reachable vow-linked threshold consequences for Face Death, Face Desolation, the Endure table’s Forsake Your Vow, and burden clearance. Then address the remaining adventure moves and selected assets required by the first scenario, followed by world, AI and UI integration.
+Current task: [SF-013 — Durable threshold consequences and vow-linked burdens](tasks/SF-013.md). After acceptance, implement the adventure moves and selected asset required by the first scenario. Then integrate the persistent world and AI/UI.

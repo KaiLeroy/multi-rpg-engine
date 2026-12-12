@@ -7,11 +7,11 @@ from pathlib import Path
 
 from .turn import CampaignState, StartAction, TurnEvent, TurnOperation, TurnView
 
-_SCHEMA_VERSION = 5
-_ADDITIVE_SCHEMAS = {3, 4}
+_SCHEMA_VERSION = 6
+_ADDITIVE_SCHEMAS = {3, 4, 5}
 _LEGACY_FORMAT = {
     version: f"{release} schema v{version} is preserved; use the {release} checkout "
-    "to resume it, or create an SF-012 fixture at a new path."
+    "to resume it, or create an SF-013 fixture at a new path."
     for version, release in ((1, "SF-008"), (2, "SF-009"))
 }
 
@@ -32,7 +32,7 @@ class CampaignStore:
 
     def initialize(self, state: CampaignState) -> None:
         state = CampaignState.model_validate(state)
-        if state.revision != 0 or state.pending is not None or state.quest_pending is not None:
+        if state.revision != 0 or state.pending is not None or state.quest_pending is not None or state.threshold_pending is not None:
             raise ValueError("A new campaign must have revision zero and no pending action")
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -125,7 +125,7 @@ class CampaignStore:
                 raise OperationConflict("Action ID has already been used")
 
             if self._check_schema(connection) in _ADDITIVE_SCHEMAS:
-                # Versions 4 and 5 add optional JSON fields. Verify the existing
+                # The supported older versions use additive JSON fields. Verify the existing
                 # journal before versioning it in the same accepted transaction.
                 for (record,) in connection.execute("SELECT event FROM turn_log ORDER BY revision"):
                     TurnEvent.model_validate_json(record)

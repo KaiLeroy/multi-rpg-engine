@@ -6,6 +6,7 @@ from pydantic import TypeAdapter
 
 from .campaign_store import CampaignStore
 from .quests import TurnRejected, continue_quest, start_quest
+from .thresholds import continue_threshold, from_endure, start_direct
 from .rules.action_roll import _roll_die, roll_action
 from .rules.conditions import Impact, Meter
 from .rules.reference import ReferenceRepository
@@ -32,6 +33,9 @@ from .turn import (
     ReachMilestone,
     SwearVow,
     ChooseSuffer,
+    ChooseThreshold,
+    FaceThreshold,
+    ThresholdCheckpoint,
     ContinueCost,
     CostOption,
     CostStep,
@@ -79,10 +83,22 @@ class GameplayController:
         return self._store._checkpoint(operation, lambda state: self._apply(state, operation))
 
     def _apply(self, state: CampaignState, operation: TurnOperation) -> tuple[CampaignState, TurnView]:
+        if state.character.ending is not None:
+            raise TurnRejected("The character's story has ended. Inspect the saved view or history.")
         state = state.model_copy(update={"revision": state.revision + 1})
         if isinstance(operation, StartAction):
             return self._start(state, operation)
 
+        threshold = state.threshold_pending
+        if threshold is None and isinstance(operation, ChooseThreshold) and state.pending:
+            # An older save may already have committed a blocked Endure roll.
+            threshold = from_endure(state, state.pending)
+        if threshold is not None:
+            if not isinstance(operation, (ChooseThreshold, ChooseQuest, ChooseBurn)):
+                raise TurnRejected("Resolve the outstanding threshold consequence first")
+            return _threshold_view(*continue_threshold(state, threshold, operation, self._dice_source))
+        if isinstance(operation, ChooseThreshold):
+            raise TurnRejected("No pending threshold for this action")
         quest = state.quest_pending
         if quest is not None and isinstance(operation, (ChooseBurn, ChooseQuest)):
             if quest.action_id != operation.action_id:
@@ -106,9 +122,11 @@ class GameplayController:
         return _resolve_consequence(state, pending, operation, self)
 
     def _start(self, state: CampaignState, operation: StartAction) -> tuple[CampaignState, TurnView]:
-        if state.pending is not None or state.quest_pending is not None:
+        if state.pending is not None or state.quest_pending is not None or state.threshold_pending is not None:
             raise TurnRejected("Resolve the pending action before starting another")
         proposal = operation.proposal
+        if isinstance(proposal, FaceThreshold):
+            return _threshold_view(*start_direct(state, operation.action_id, proposal, self._dice_source))
         if isinstance(proposal, (SwearVow, QuestInteraction, ReachMilestone, FulfillVow, ForsakeVow)):
             return _quest_view(*start_quest(state, operation.action_id, proposal, self._dice_source))
         facts = {fact.fact_id: fact for fact in state.facts}
@@ -190,6 +208,7 @@ def _view(
     *,
     investigation: Investigation | None = None,
     quest: QuestCheckpoint | None = None,
+    threshold: ThresholdCheckpoint | None = None,
     fact_ids: tuple[str, ...] = (),
 ) -> TurnView:
     visible = {
@@ -197,7 +216,9 @@ def _view(
     }
     return TurnView(
         revision=state.revision, action_id=action_id,
-        stage=quest.stage if quest else investigation.stage if investigation else "observed",
+        stage=(threshold.stage if threshold and (investigation is None or threshold.stage != "threshold_blocked")
+               else quest.stage if quest else investigation.stage if investigation else "observed"),
+        threshold=threshold, character_status=state.character.status, ending=state.character.ending,
         quest=quest, vows=state.vows, quests_legacy=state.quests_legacy,
         momentum=state.character.momentum.current, research_access=state.research_access,
         investigation=investigation, hatch_access=state.hatch_access,
@@ -208,6 +229,23 @@ def _view(
         service_lights=state.recovery_site.service_lights if state.recovery_site else None,
         facts=tuple(VisibleFact(fact_id=fact_id, text=visible[fact_id]) for fact_id in fact_ids),
     )
+
+
+def _threshold_view(
+    state: CampaignState, threshold: ThresholdCheckpoint, fact_ids: tuple[str, ...] = (),
+) -> tuple[CampaignState, TurnView]:
+    parent = state.pending
+    if parent is not None:
+        parent = parent.model_copy(update={"cost_momentum": state.character.momentum})
+    done = threshold.stage in {"threshold_completed", "terminal"}
+    state = state.model_copy(update={"threshold_pending": None if done else threshold, "pending": parent})
+    if parent is not None and threshold.stage == "threshold_completed":
+        parent = parent.model_copy(update={"unsupported_reason": None})
+        state, view = _finish_suffer(state, parent, fact_ids)
+        return state, view.model_copy(update={"threshold": threshold})
+    if threshold.stage == "terminal":
+        state = state.model_copy(update={"pending": None})
+    return state, _view(state, threshold.action_id, investigation=parent, threshold=threshold, fact_ids=fact_ids)
 
 
 def _quest_view(state: CampaignState, quest: QuestCheckpoint) -> tuple[CampaignState, TurnView]:
@@ -654,10 +692,14 @@ def _suffer_table(
     pending = pending.model_copy(update={"suffer": child})
     if table.follow_up is None:
         return _finish_suffer(state, pending)
-    return _pending_view(state, pending.model_copy(update={
+    pending = pending.model_copy(update={
         "stage": "unsupported", "unsupported_reason": table.instruction,
         "suffer": child.model_copy(update={"stage": "blocked"}),
-    }))
+    })
+    threshold = from_endure(state, pending)
+    if threshold is not None:
+        return _threshold_view(state.model_copy(update={"pending": pending}), threshold)
+    return _pending_view(state, pending)
 
 
 def _choose_suffer(

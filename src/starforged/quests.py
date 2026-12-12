@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 from .rules.action_roll import _validate_integer, roll_action
+from .rules.conditions import Impact
 from .rules.momentum import evaluate_momentum, finalize_momentum_roll
 from .rules.progress import ProgressTrack, Rank, roll_progress
 from .turn import (
@@ -24,11 +25,28 @@ _PROMISES = {
 }
 _REWARDS = dict(zip(Rank, (1, 2, 4, 8, 12), strict=True))
 _Dice = Callable[[int], int]
+_THRESHOLD_ACHIEVEMENTS = {
+    Impact.DOOMED: {
+        "locate_relay": "You trace the last working distress relay to the isolation bay.",
+        "isolate_fault": "You isolate the short that could destroy the station's relay.",
+        "obtain_relay_fuse": "You retrieve the only compatible fuse from the disabled emergency panel.",
+        "restore_relay": "You restore the distress relay and confirm that the crew's rescue signal reaches its destination.",
+    },
+    Impact.TORMENTED: {
+        "locate_warning": "You trace the evacuation warning to the stranded survey crew.",
+        "verify_warning": "You verify the archived warning against the crew's evacuation route.",
+        "establish_channel": "You establish contact with the crew on an isolated emergency frequency.",
+        "broadcast_warning": "You send the verified warning and the crew confirms they have diverted from the unsafe route.",
+    },
+}
 
 
 def _put(state: CampaignState, vow: Vow) -> CampaignState:
-    vows = tuple(current for current in state.vows if current.vow_id != vow.vow_id)
-    return state.model_copy(update={"vows": tuple(sorted((*vows, vow), key=lambda v: v.parent_vow_id is not None))})
+    if any(current.vow_id == vow.vow_id for current in state.vows):
+        vows = tuple(vow if current.vow_id == vow.vow_id else current for current in state.vows)
+    else:
+        vows = (*state.vows, vow)
+    return state.model_copy(update={"vows": vows})
 
 
 def _edit(state: CampaignState, vow: Vow, **changes: object) -> CampaignState:
@@ -42,8 +60,8 @@ def _vow(state: CampaignState, vow_id: str) -> Vow:
     raise TurnRejected("Select an existing vow in this fixture")
 
 
-def _checkpoint(action_id: str, vow_id: str, **changes: object) -> QuestCheckpoint:
-    return QuestCheckpoint(action_id=action_id, vow_id=vow_id, stage="quest_completed").model_copy(update=changes)
+def _checkpoint(action_id: str, vow_id: str) -> QuestCheckpoint:
+    return QuestCheckpoint(action_id=action_id, vow_id=vow_id, stage="quest_completed")
 
 
 def _finish(checkpoint: QuestCheckpoint, **changes: object) -> QuestCheckpoint:
@@ -76,6 +94,7 @@ def _oath(
     state = _put(state, vow)
     checkpoint = checkpoint.model_copy(update={
         "stage": "oath_burn", "choices": (), "follow_up_oath" if follow_up else "oath": roll,
+        "follow_up_vow_id": vow.vow_id if follow_up else None,
     })
     if roll.burn_preview is not None:
         return state, checkpoint
@@ -86,19 +105,26 @@ def _finalize_oath(
     state: CampaignState, checkpoint: QuestCheckpoint, *, burn: bool,
 ) -> tuple[CampaignState, QuestCheckpoint]:
     follow_up = checkpoint.follow_up_oath is not None
-    vow = _vow(state, _BACKUP if follow_up else checkpoint.vow_id)
+    vow = _vow(state, (checkpoint.follow_up_vow_id or _BACKUP) if follow_up else checkpoint.vow_id)
     roll = checkpoint.follow_up_oath or checkpoint.oath
     assert roll is not None
     result = finalize_momentum_roll(roll, burn=burn)
     status = "entry_obstacle" if result.outcome == "miss" else "active"
-    context, gain = {
-        "strong_hit": ("The lab terminal is a clear first lead."
-                       if not follow_up else "The local backup reader is the clear next lead.", 2),
-        "weak_hit": ("The location and condition of the research copy are uncertain."
-                     if not follow_up else "The backup reader's condition is uncertain.", 1),
-        "miss": ("The research reader has lost power. Restore it before pursuing the vow."
-                 if not follow_up else "The backup reader has lost power. Restore it before pursuing the vow.", 0),
-    }[result.outcome]
+    if vow.burden:
+        context = {
+            "strong_hit": ("The isolation bay is your next lead." if vow.burden == Impact.DOOMED
+                           else "The transmission archive is your next lead."),
+            "weak_hit": "The vision's warning is clear, but its source is uncertain.",
+            "miss": "The station's emergency lockout blocks the lead. Obtain an override before pursuing it.",
+        }[result.outcome]
+    else:
+        context = {
+            "strong_hit": "The local backup reader is the clear next lead." if follow_up else "The lab terminal is a clear first lead.",
+            "weak_hit": "The backup reader's condition is uncertain." if follow_up else "The location and condition of the research copy are uncertain.",
+            "miss": "The backup reader has lost power. Restore it before pursuing the vow." if follow_up
+                    else "The research reader has lost power. Restore it before pursuing the vow.",
+        }[result.outcome]
+    gain = {"strong_hit": 2, "weak_hit": 1, "miss": 0}[result.outcome]
     character = state.character.model_copy(update={"momentum": result.momentum.gain(gain).momentum})
     state = _edit(state, vow, status=status).model_copy(update={"character": character})
     if follow_up:
@@ -109,15 +135,49 @@ def _finalize_oath(
     return state, _finish(checkpoint, oath_result=result, context=context)
 
 
+def start_threshold_oath(
+    state: CampaignState, action_id: str, vow_id: str, burden: Impact, promise: str, dice: _Dice,
+) -> tuple[CampaignState, QuestCheckpoint]:
+    return _oath(state, Vow(
+        vow_id=vow_id, promise=promise, burden=burden, threshold_source_id=action_id,
+        status="awaiting_oath", track=ProgressTrack(Rank.EXTREME),
+    ), _checkpoint(action_id, vow_id), dice)
+
+
+def update_burden(state: CampaignState, vow: Vow, *, clear: bool) -> CampaignState:
+    assert vow.burden is not None
+    character = state.character
+    conditions = (
+        character.conditions.clear(vow.burden, authorized=True, resolved_quest_id=vow.vow_id)
+        if clear else character.conditions.mark(vow.burden, authorized=True, quest_id=vow.vow_id)
+    )
+    return state.model_copy(update={"character": character.model_copy(update={
+        "conditions": conditions,
+        "momentum": character.momentum.with_applicable_impacts(len(conditions.impacts)),
+    })})
+
+
 def _interact(
     state: CampaignState, vow: Vow, proposal: QuestInteraction, checkpoint: QuestCheckpoint,
 ) -> tuple[CampaignState, QuestCheckpoint]:
     interaction = proposal.interaction
-    if interaction == "restore_reader" and vow.status == "entry_obstacle":
+    if interaction == "clear_threshold_entry" and vow.burden and vow.status == "entry_obstacle":
+        return _edit(state, vow, status="active"), _finish(
+            checkpoint, context="The lab crew authenticates your emergency override and lifts the lockout.",
+        )
+    if interaction == "restore_reader" and not vow.burden and vow.status == "entry_obstacle":
         return _edit(state, vow, status="active"), _finish(checkpoint, context="The reader is powered again.")
     if vow.status != "active":
         raise TurnRejected("The vow is not ready for this interaction")
-    if interaction == "secure_data" and vow.vow_id == _RESEARCH:
+    threshold_steps = _THRESHOLD_ACHIEVEMENTS.get(vow.burden, {})
+    if interaction in threshold_steps:
+        required = tuple(threshold_steps)[:tuple(threshold_steps).index(interaction)]
+        if not set(required) <= set(vow.achievements):
+            raise TurnRejected("Establish the preceding accomplishments before this step")
+        context = threshold_steps[interaction]
+    elif interaction == "resolve_threshold_setback" and vow.burden and not vow.retry_ready:
+        context = "The crew confirms the emergency backup restores the failed link."
+    elif interaction == "secure_data" and vow.vow_id == _RESEARCH:
         accessible = (
             state.research_access == "terminal" and "archive_index" in state.known_fact_ids
             or state.research_access == "sealed_section" and state.hatch_access == "open"
@@ -129,7 +189,7 @@ def _interact(
         context = "You verify the independent backup against the recovered data."
     elif interaction == "recover_backup" and vow.vow_id == _BACKUP and "verify_backup" in vow.achievements:
         context = "You secure the independent backup and its verification record."
-    elif interaction == "reconcile_checksum" and not vow.retry_ready:
+    elif interaction == "reconcile_checksum" and not vow.burden and not vow.retry_ready:
         context = "You reconcile the discrepancy using the lab's signed verification record."
     else:
         raise TurnRejected("This interaction does not address the vow's current circumstances")
@@ -144,7 +204,7 @@ def start_quest(
 ) -> tuple[CampaignState, QuestCheckpoint]:
     checkpoint = _checkpoint(action_id, proposal.vow_id)
     if isinstance(proposal, SwearVow):
-        if proposal.vow_id != _RESEARCH or state.vows or "terminal" not in state.known_fact_ids:
+        if proposal.vow_id != _RESEARCH or any(vow.vow_id == _RESEARCH for vow in state.vows) or "terminal" not in state.known_fact_ids:
             raise TurnRejected("Only the original fixture vow can be sworn independently")
         if proposal.required_modifier is not None:
             raise TurnRejected("Connection, bond and asset oath modifiers are unsupported")
@@ -168,7 +228,7 @@ def start_quest(
         achievement = proposal.achievement_id
         relevant = (
             {"archive_index", "hatch_open", "secure_data"} if vow.vow_id == _RESEARCH
-            else {"verify_backup", "recover_backup"}
+            else set(_THRESHOLD_ACHIEVEMENTS[vow.burden]) if vow.burden else {"verify_backup", "recover_backup"}
         )
         committed = (*state.known_fact_ids, *vow.achievements)
         if achievement not in relevant or achievement not in committed or achievement in vow.milestones:
@@ -180,16 +240,22 @@ def start_quest(
         return state, _finish(checkpoint, achievement_id=achievement, milestone=mark)
 
     assert isinstance(proposal, FulfillVow)
-    goal = "secure_data" if vow.vow_id == _RESEARCH else "recover_backup"
+    goal = ("secure_data" if vow.vow_id == _RESEARCH else
+            next(reversed(_THRESHOLD_ACHIEVEMENTS[vow.burden])) if vow.burden else "recover_backup")
     if goal not in vow.achievements or not vow.retry_ready:
         raise TurnRejected("Completion requires the recovered copy and a changed situation after recommitting")
     result = roll_progress(vow.track, dice_source=dice)
     checkpoint = checkpoint.model_copy(update={"progress_roll": result})
+    if result.outcome != "miss" and vow.burden:
+        state = update_burden(state, vow, clear=True)
+        checkpoint = checkpoint.model_copy(update={"cleared_burden": vow.burden})
     if result.outcome == "strong_hit":
         return _award(state, checkpoint, vow.model_copy(update={"status": "fulfilled"}))
     if result.outcome == "weak_hit":
         context = ("The data is secure, but a missing calibration record can only be checked against an independent backup."
                    if vow.vow_id == _RESEARCH else "The backup is secure, but its former custodian disputes the verification.")
+        if vow.burden:
+            context = "The immediate danger is averted, but the evidence points to a second station at risk."
         follow_up: QuestChoice = "swear_follow_up" if vow.vow_id == _RESEARCH else "defer_new_oath"
         choices = (follow_up, "decline_follow_up")
         return _edit(state, vow, status="fulfilled"), checkpoint.model_copy(update={
@@ -197,7 +263,8 @@ def start_quest(
         })
     return state, checkpoint.model_copy(update={
         "stage": "miss_choice",
-        "context": "A checksum discrepancy undermines the recovered copy's reliability.",
+        "context": ("The emergency link fails before the confirmation is received."
+                    if vow.burden else "A checksum discrepancy undermines the recovered copy's reliability."),
         "choices": ("recommit", "forsake"),
     })
 
@@ -232,7 +299,7 @@ def continue_quest(
         })
     if choice == "swear_follow_up":
         return _oath(state, Vow(
-            vow_id=_BACKUP, promise=_PROMISES[_BACKUP], parent_vow_id=_RESEARCH,
+            vow_id=_BACKUP, promise=_PROMISES[_BACKUP], parent_vow_id=vow.vow_id,
             status="awaiting_oath", track=ProgressTrack(Rank.TROUBLESOME),
         ), checkpoint, dice, follow_up=True)
     if choice == "forsake":

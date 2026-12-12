@@ -32,6 +32,22 @@ _SUFFER_MOVES = frozenset(f"starforged/moves/suffer/{name}" for name in (
 ))
 
 type Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_/-]+$")]
+FACE_DEATH = "starforged/moves/threshold/face_death"
+FACE_DESOLATION = "starforged/moves/threshold/face_desolation"
+FORSAKE_VOW = "starforged/moves/quest/forsake_your_vow"
+ENDURE_THRESHOLD_MOVES = {
+    (ENDURE_HARM, "face_death"): (FACE_DEATH, 1, 10),
+    (ENDURE_STRESS, "face_desolation"): (FACE_DESOLATION, 1, 10),
+    (ENDURE_STRESS, "forsake_your_vow"): (FORSAKE_VOW, 11, 25),
+}
+type ThresholdMove = Literal[
+    "starforged/moves/threshold/face_death", "starforged/moves/threshold/face_desolation",
+    "starforged/moves/quest/forsake_your_vow",
+]
+type ThresholdContext = Literal["fatal_collapse", "survivable_collapse", "desolation_crisis"]
+type ThresholdChoice = Literal["roll", "sacrifice", "swear", "select_vow"]
+type ThresholdStage = Literal["threshold_ready", "threshold_burn", "threshold_choice",
+                              "threshold_quest", "threshold_blocked", "threshold_completed", "terminal"]
 type Stat = Annotated[int, Field(ge=0, le=5)]
 type Revision = Annotated[int, Field(ge=0)]
 type Obligation = Literal[
@@ -49,6 +65,21 @@ class TurnRecord(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", revalidate_instances="always")
 
 
+class CharacterEnding(TurnRecord):
+    status: Literal["dead", "lost"]
+    action_id: Identifier
+    move_id: ThresholdMove
+    reason: Literal["unavoidable", "miss", "sacrifice"]
+    context: str
+
+    @model_validator(mode="after")
+    def check_ending(self) -> "CharacterEnding":
+        expected = FACE_DEATH if self.status == "dead" else FACE_DESOLATION
+        if self.move_id != expected or (self.reason == "unavoidable" and self.status != "dead"):
+            raise ValueError("Ending must match the originating threshold")
+        return self
+
+
 class Character(TurnRecord):
     character_id: Identifier
     edge: Stat
@@ -58,6 +89,11 @@ class Character(TurnRecord):
     wits: Stat
     conditions: Conditions
     momentum: Momentum
+    ending: CharacterEnding | None = None
+
+    @property
+    def status(self) -> Literal["active", "dead", "lost"]:
+        return self.ending.status if self.ending else "active"
 
     @model_validator(mode="after")
     def check_momentum_limits(self) -> "Character":
@@ -225,7 +261,10 @@ class SwearVow(TurnRecord):
 class QuestInteraction(TurnRecord):
     kind: Literal["quest_interaction"] = "quest_interaction"
     vow_id: Identifier
-    interaction: Literal["restore_reader", "secure_data", "verify_backup", "recover_backup", "reconcile_checksum"]
+    interaction: Literal["restore_reader", "secure_data", "verify_backup", "recover_backup", "reconcile_checksum", "clear_threshold_entry",
+                         "locate_relay", "isolate_fault", "restore_relay", "locate_warning",
+                         "verify_warning", "establish_channel", "broadcast_warning", "obtain_relay_fuse",
+                         "resolve_threshold_setback"]
 
 
 class ReachMilestone(TurnRecord):
@@ -254,10 +293,30 @@ class ChooseQuest(Operation):
     choice: QuestChoice
 
 
+class FaceThreshold(TurnRecord):
+    kind: Literal["face_threshold"] = "face_threshold"
+    context: ThresholdContext
+
+
+class ChooseThreshold(Operation):
+    kind: Literal["choose_threshold"] = "choose_threshold"
+    choice: ThresholdChoice
+    vow_id: Identifier | None = None
+    required_modifier: Identifier | None = None
+
+    @model_validator(mode="after")
+    def check_choice(self) -> "ChooseThreshold":
+        if (self.vow_id is not None) != (self.choice == "select_vow"):
+            raise ValueError("Only target selection requires a vow ID")
+        if self.required_modifier is not None and self.choice != "swear":
+            raise ValueError("Only the proposed oath can specify an applicable modifier")
+        return self
+
+
 class StartAction(Operation):
     kind: Literal["start"] = "start"
     proposal: Annotated[Observe | Investigate | FaceDanger | Recover | SwearVow | QuestInteraction
-                        | ReachMilestone | FulfillVow | ForsakeVow, Field(discriminator="kind")]
+                        | ReachMilestone | FulfillVow | ForsakeVow | FaceThreshold, Field(discriminator="kind")]
 
 
 class ChooseBurn(Operation):
@@ -311,7 +370,7 @@ class ContinueCost(Operation):
 
 
 type TurnOperation = Annotated[
-    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest, Field(discriminator="kind")
+    StartAction | ChooseBurn | ResolveConsequence | ContinueCost | ChooseSuffer | ChooseRecovery | ChooseQuest | ChooseThreshold, Field(discriminator="kind")
 ]
 
 
@@ -365,6 +424,20 @@ class SufferResolution(TurnRecord):
     @property
     def permanent(self) -> Impact:
         return Impact.PERMANENTLY_HARMED if self.move_id == ENDURE_HARM else Impact.TRAUMATIZED
+
+
+def endure_threshold_move(child: SufferResolution) -> ThresholdMove | None:
+    table = child.table
+    if table is None:
+        return None
+    entry = ENDURE_THRESHOLD_MOVES.get((child.move_id, table.follow_up))
+    if entry is None:
+        return None
+    move, low, high = entry
+    expected_id = f"starforged/oracles/moves/{child.move_id.rsplit('/', 1)[1]}"
+    if table.table_id != expected_id or (low, high) != (table.minimum, table.maximum) or not low <= table.roll.value <= high:
+        raise ValueError("Invalid recorded Endure threshold row")
+    return move
 
 
 class Investigation(TurnRecord):
@@ -480,9 +553,11 @@ class ActiveTrack(TurnRecord):
 
 
 class Vow(TurnRecord):
-    vow_id: Literal["research_vow", "backup_vow"]
+    vow_id: Identifier
     promise: str
-    parent_vow_id: Literal["research_vow"] | None = None
+    parent_vow_id: Identifier | None = None
+    threshold_source_id: Identifier | None = None
+    burden: Literal[Impact.DOOMED, Impact.TORMENTED] | None = None
     status: Literal["awaiting_oath", "entry_obstacle", "active", "fulfilled", "forsaken"]
     track: ProgressTrack
     milestones: tuple[Identifier, ...] = ()
@@ -536,6 +611,7 @@ class QuestCheckpoint(TurnRecord):
     oath: MomentumRoll | None = None
     oath_result: FinalizedMomentumRoll | None = None
     follow_up_oath: MomentumRoll | None = None
+    follow_up_vow_id: Identifier | None = None
     follow_up_result: FinalizedMomentumRoll | None = None
     progress_roll: ProgressRollResult | None = None
     milestone: ProgressChange | None = None
@@ -546,11 +622,79 @@ class QuestCheckpoint(TurnRecord):
     context: str | None = None
     consequence: str | None = None
     required_move: Identifier | None = None
+    cleared_burden: Impact | None = None
     choices: tuple[QuestChoice, ...] = ()
 
     @property
     def legal_burn_choices(self) -> tuple[bool, ...]:
         return (True, False) if self.stage == "oath_burn" else ()
+
+
+class ThresholdCheckpoint(TurnRecord):
+    action_id: Identifier
+    move_id: ThresholdMove
+    direct_context: ThresholdContext | None = None
+    suffer_id: Identifier | None = None
+    stage: ThresholdStage
+    context: str
+    vision: str | None = None
+    outcome_context: str | None = None
+    choices: tuple[ThresholdChoice, ...] = ()
+    eligible_vows: tuple[Identifier, ...] = ()
+    roll: MomentumRoll | None = None
+    final: FinalizedMomentumRoll | None = None
+    decision: ThresholdChoice | None = None
+    quest: QuestCheckpoint | None = None
+    linked_vow_id: Identifier | None = None
+    marked_burden: Impact | None = None
+    unresolved: str | None = None
+
+    @property
+    def legal_burn_choices(self) -> tuple[bool, ...]:
+        if self.stage == "threshold_burn":
+            return (True, False)
+        return self.quest.legal_burn_choices if self.quest else ()
+
+    @model_validator(mode="after")
+    def check_threshold(self) -> "ThresholdCheckpoint":
+        if (self.direct_context is None) == (self.suffer_id is None):
+            raise ValueError("Threshold must have exactly one source")
+        if self.direct_context is not None:
+            expected = FACE_DESOLATION if self.direct_context == "desolation_crisis" else FACE_DEATH
+            if self.move_id != expected:
+                raise ValueError("Direct context must match the threshold move")
+        if self.final is not None and self.roll is None:
+            raise ValueError("A threshold outcome requires its original roll")
+        if self.move_id == FORSAKE_VOW and self.roll is not None:
+            raise ValueError("Forsaking does not roll dice")
+        if self.roll is not None:
+            original = self.roll.original
+            first, second = original.challenge_dice
+            basic = resolve_action_roll(action_die=original.action_die, challenge_die_1=first,
+                                        challenge_die_2=second, base_value=original.base_value, adds=0)
+            if self.roll != evaluate_momentum(basic, self.roll.momentum):
+                raise ValueError("Invalid threshold roll")
+            if self.final is not None and self.final != finalize_momentum_roll(self.roll, burn=self.final.burned):
+                raise ValueError("Invalid threshold outcome")
+        if self.stage == "threshold_burn" and (
+            self.roll is None or self.roll.burn_preview is None or self.final is not None
+        ):
+            raise ValueError("Threshold burn requires an eligible unfinalized roll")
+        if self.stage == "threshold_choice" and (
+            self.final is None or self.final.outcome != "weak_hit" or not self.vision
+            or self.choices != ("sacrifice", "swear")
+        ):
+            raise ValueError("Only a threshold weak hit offers the sacrifice or oath choice")
+        if self.stage == "threshold_quest" and (
+            self.quest is None or self.quest.action_id != self.action_id
+            or self.quest.stage != ("forsake_choice" if self.move_id == FORSAKE_VOW else "oath_burn")
+        ):
+            raise ValueError("Nested quest must belong to the threshold root")
+        if self.quest is not None and self.quest.vow_id != self.linked_vow_id:
+            raise ValueError("Nested quest must match its selected vow")
+        if self.stage == "threshold_blocked" and not self.unresolved:
+            raise ValueError("Blocked threshold requires an explicit obligation")
+        return self
 
 
 class CampaignState(TurnRecord):
@@ -567,13 +711,14 @@ class CampaignState(TurnRecord):
     vows: tuple[Vow, ...] = ()
     quests_legacy: QuestsLegacy = QuestsLegacy()
     quest_pending: QuestCheckpoint | None = None
+    threshold_context: ThresholdContext | None = None
+    threshold_pending: ThresholdCheckpoint | None = None
 
     def payment_track(self, track_id: str) -> ActiveTrack | None:
         if self.vows:
             for vow in self.vows:
                 if vow.vow_id == track_id and vow.status == "active":
                     return ActiveTrack(track_id=track_id, track=vow.track)
-            return None
         return self.active_track if self.active_track and self.active_track.track_id == track_id else None
 
     @model_validator(mode="after")
@@ -598,13 +743,46 @@ class CampaignState(TurnRecord):
             if self.character.momentum != expected:
                 raise ValueError("Character momentum does not match its pending investigation")
         vows = {vow.vow_id: vow for vow in self.vows}
-        if len(vows) != len(self.vows) or (self.vows and self.active_track is not None):
+        if len(vows) != len(self.vows) or (self.active_track is not None and self.active_track.track_id in vows):
             raise ValueError("Vows must own their distinct authoritative tracks")
-        if "backup_vow" in vows and (
-            vows["backup_vow"].parent_vow_id != "research_vow" or "research_vow" not in vows
-            or vows["research_vow"].status != "fulfilled"
-        ):
-            raise ValueError("A follow-up vow requires a fulfilled parent")
+        if self.character.ending is not None and (self.pending or self.quest_pending or self.threshold_pending):
+            raise ValueError("A terminal character cannot have an active continuation")
+        threshold = self.threshold_pending
+        if threshold is not None:
+            if self.quest_pending or threshold.stage in {"terminal", "threshold_completed"}:
+                raise ValueError("Invalid outstanding threshold")
+            if threshold.suffer_id:
+                child = self.pending.suffer if self.pending else None
+                if (child is None or child.child_id != threshold.suffer_id or child.table is None
+                    or endure_threshold_move(child) != threshold.move_id
+                    or self.pending.action_id != threshold.action_id or child.stage != "blocked"):
+                    raise ValueError("Threshold must match its recorded Endure source")
+            elif self.pending is not None or self.threshold_context is not None:
+                raise ValueError("A direct threshold requires a consumed context and no other action")
+            if threshold.eligible_vows and threshold.stage == "threshold_ready" and (
+                threshold.move_id != FORSAKE_VOW or threshold.choices != ("select_vow",)
+                or set(threshold.eligible_vows) != {
+                    vow.vow_id for vow in self.vows if vow.status in {"active", "entry_obstacle"}
+                }
+            ):
+                raise ValueError("Compulsory Forsake targets must match the open vows")
+            if threshold.roll is not None and threshold.roll.original.base_value != self.character.heart:
+                raise ValueError("Threshold must use stored heart")
+            if threshold.stage == "threshold_burn" and threshold.roll.momentum != self.character.momentum:
+                raise ValueError("Character momentum must match the pending threshold roll")
+        for vow in self.vows:
+            parent = vows.get(vow.parent_vow_id)
+            if vow.parent_vow_id is not None and (parent is None or parent is vow or parent.status != "fulfilled"):
+                raise ValueError("A follow-up vow requires a fulfilled parent")
+            if (vow.burden is None) != (vow.threshold_source_id is None):
+                raise ValueError("A threshold vow requires a burden and source")
+            if vow.burden:
+                linked = any(mark.impact == vow.burden and mark.quest_id == vow.vow_id
+                             for mark in self.character.conditions.impacts)
+                if linked != (vow.status not in {"fulfilled", "awaiting_oath"}):
+                    raise ValueError("Threshold burden must match its vow")
+                if vow.track.rank not in {Rank.EXTREME, Rank.EPIC}:
+                    raise ValueError("Threshold vow must begin at extreme rank")
         if self.quests_legacy.total_ticks and not any(vow.reward_id for vow in self.vows):
             raise ValueError("Quests legacy requires a fulfilled and rewarded vow")
         for vow in self.vows:
@@ -615,14 +793,15 @@ class CampaignState(TurnRecord):
                 or (vow.reward_id is not None and vow.status != "fulfilled")
                 or (vow.vow_id == "research_vow" and vow.parent_vow_id is not None)):
                 raise ValueError("Vow history is inconsistent")
-        quest = self.quest_pending
+        quest = self.quest_pending or (threshold.quest if threshold else None)
         awaiting = {vow.vow_id for vow in self.vows if vow.status == "awaiting_oath"}
         if quest is not None:
-            if self.pending is not None or quest.vow_id not in vows or quest.stage == "quest_completed":
+            if ((self.pending is not None and threshold is None) or quest.vow_id not in vows
+                or quest.stage == "quest_completed"):
                 raise ValueError("Invalid outstanding quest action")
             if quest.stage == "oath_burn":
                 roll = quest.follow_up_oath or quest.oath
-                target = "backup_vow" if quest.follow_up_oath else quest.vow_id
+                target = (quest.follow_up_vow_id or "backup_vow") if quest.follow_up_oath else quest.vow_id
                 if (awaiting != {target} or roll is None or roll.burn_preview is None
                     or roll.original.base_value != self.character.heart or roll.original.adds != 0
                     or roll.momentum != self.character.momentum):
@@ -642,7 +821,7 @@ class CampaignState(TurnRecord):
 class TurnView(TurnRecord):
     revision: Revision
     action_id: Identifier
-    stage: Stage | Literal["observed", "oath_burn", "weak_choice", "miss_choice",
+    stage: Stage | ThresholdStage | Literal["observed", "oath_burn", "weak_choice", "miss_choice",
                            "forsake_choice", "quest_blocked", "quest_completed"]
     momentum: int
     research_access: Literal["terminal", "sealed_section"]
@@ -659,6 +838,9 @@ class TurnView(TurnRecord):
     vows: tuple[Vow, ...] = ()
     quests_legacy: QuestsLegacy = QuestsLegacy()
     quest: QuestCheckpoint | None = None
+    threshold: ThresholdCheckpoint | None = None
+    character_status: Literal["active", "dead", "lost"] = "active"
+    ending: CharacterEnding | None = None
 
 
 class TurnEvent(TurnRecord):
@@ -669,6 +851,7 @@ class TurnEvent(TurnRecord):
 
 def research_fixture(
     campaign_id: str, character_id: str, *, with_access: bool = False, with_recovery: bool = False,
+    threshold_context: ThresholdContext | None = None,
 ) -> CampaignState:
     """Test-only scene and character, independent of the final scenario canon."""
     access_facts = (
@@ -689,7 +872,7 @@ def research_fixture(
         Fact(fact_id="locker_interlock", role="supply_obstacle", text="The locker interlock must be bypassed by diverting power from the service lights or paying a fitting cost to keep them running."),
     ) if with_recovery else ()
     return CampaignState(
-        campaign_id=campaign_id,
+        campaign_id=campaign_id, threshold_context=threshold_context,
         character=Character(
             character_id=character_id, edge=2, heart=2, iron=1, shadow=1, wits=3,
             conditions=Conditions(), momentum=Momentum(2),
